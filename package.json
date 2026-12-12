@@ -1,0 +1,19 @@
+{
+  "name": "cross-model-loop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-model / external coding-agent collaboration workflow (discuss -> external runner implement -> independent full review -> bounded rework -> merge), with runner adapters for Codex CLI and extensibility for DeepSeek Harness & Grok Build.",
+  "bin": {
+    "cml": "./scripts/cml.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "doctor": "node scripts/cml.mjs doctor",
+    "models": "node scripts/cml.mjs models"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

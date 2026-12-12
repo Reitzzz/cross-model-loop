@@ -1,0 +1,67 @@
+# Prompt Templates
+
+Write the rendered prompt to an OS temp file and pass it via `--prompt-file <path>` (or pipe via `stdin`) to `scripts/cml.mjs run`.
+
+---
+
+## 1. Read-Only Alignment (`--mode discuss`)
+
+```markdown
+Read-only alignment turn (do NOT edit files, create branches, or commit).
+
+Target batch: <BATCH_ID / ISSUE NUMBERS>
+Base commit: <BASE_BRANCH>@<SHORT_SHA>
+
+Context & candidate scope:
+- <Item 1: problem statement, relevant file:line, suspected root cause>
+- <Item 2: ...>
+
+Please inspect the relevant code and respond concisely on:
+1. Whether each item is genuinely reproducible on the user side, or if any part is over-defensive / speculative and should be dropped.
+2. Exact files, interfaces, and edge cases to change (and what must stay untouched).
+3. Required tests (unit / integration / browser / DB) and any real-device verification boundaries that cannot be automated locally.
+4. Any product or compatibility ambiguity that needs a user decision before coding.
+```
+
+---
+
+## 2. Branch Implementation (`--mode exec`)
+
+```markdown
+Implementation turn for <BATCH_ID> based on the aligned plan.
+
+Branch & Git rules:
+- Start from latest `<BASE_BRANCH>` (`<SHORT_SHA>`) on a new branch `<FEATURE_BRANCH>`.
+- Produce clean local commit(s) following repository commit conventions.
+- Do NOT merge into `<BASE_BRANCH>`, do NOT push, do NOT close issues, and do NOT touch deployment/server configs or `.env`.
+
+Agreed scope:
+- <Final aligned bullet 1>
+- <Final aligned bullet 2>
+
+Verification & self-review requirements:
+- Add fail-first regression tests before/alongside the fix and confirm they cover the real path.
+- Run the repo's required checks (tests, lint, typecheck, i18n/docs/secrets, build) and report exact pass/fail counts.
+- Perform a full self-review across correctness, edge cases, security/permissions, regressions, and docs before committing.
+- Summarize: commit SHA(s), changed files, exact verification commands/results, and any remaining manual/device-only checks.
+```
+
+---
+
+## 3. Rework Turn (`--mode exec`, Round N of 3)
+
+```markdown
+Second-pass independent review findings for <BATCH_ID> (Rework Round <N>/<MAX>).
+
+Current branch: `<FEATURE_BRANCH>`@`<HEAD_SHA>`
+Please address ALL items below (Required, Optional, Nit, and FYI) with targeted fixes and regression tests where applicable. Keep changes scoped to this batch.
+
+Findings:
+1. [<Severity>] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
+2. [<Severity>] `<file>:<line>` — ...
+
+After fixing:
+- Re-run all affected tests and repo gates; report exact results.
+- Commit locally on `<FEATURE_BRANCH>` (do NOT merge or push).
+- If you believe any item is factually incorrect, cite exact code/runtime evidence instead of silently skipping it.
+```

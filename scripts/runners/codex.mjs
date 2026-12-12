@@ -1,0 +1,409 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { findOnPath, parseJsonLines, spawnCollect } from '../lib/exec-utils.mjs';
+
+const WRITE_LOCK_PATTERNS = [
+  /already has an active writer/i,
+  /thread-store conflict/i,
+  /\bcode\s*-32600\b/i,
+];
+
+export function getCodexHome(env = process.env) {
+  if (env.CODEX_HOME) return path.resolve(env.CODEX_HOME);
+  return path.join(os.homedir(), '.codex');
+}
+
+export async function resolveWindowsAppxCodex(env = process.env) {
+  if (process.platform !== 'win32') return null;
+  const psCommand =
+    '(Get-AppxPackage OpenAI.Codex | Select-Object -First 1).InstallLocation';
+  try {
+    const res = await spawnCollect(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psCommand],
+      { env, timeoutMs: 10000 },
+    );
+    if (res.exitCode !== 0) return null;
+    const installDir = res.stdout.trim().split(/\r?\n/).filter(Boolean)[0];
+    if (!installDir) return null;
+    const candidate = path.join(installDir, 'app', 'resources', 'codex.exe');
+    return fs.existsSync(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveCodexBinary(env = process.env) {
+  if (env.CODEX_BIN) {
+    const explicit = path.resolve(env.CODEX_BIN);
+    if (!fs.existsSync(explicit)) {
+      throw new Error(`CODEX_BIN does not exist: ${explicit}`);
+    }
+    return { path: explicit, source: 'CODEX_BIN' };
+  }
+
+  const onPath = await findOnPath('codex', env);
+  if (onPath) {
+    return { path: onPath, source: 'PATH' };
+  }
+
+  const appx = await resolveWindowsAppxCodex(env);
+  if (appx) {
+    return { path: appx, source: 'WindowsAppx(OpenAI.Codex)' };
+  }
+
+  return null;
+}
+
+/**
+ * Read-only lookup of ~/.codex/models_cache.json.
+ * Never reads auth.json or .sandbox-secrets.
+ */
+export function readCodexModelsCache(env = process.env) {
+  const cachePath = path.join(getCodexHome(env), 'models_cache.json');
+  if (!fs.existsSync(cachePath)) {
+    return { exists: false, cachePath, models: [] };
+  }
+  const raw = fs.readFileSync(cachePath, 'utf8');
+  const data = JSON.parse(raw);
+  const rawModels = Array.isArray(data?.models) ? data.models : [];
+  const models = rawModels
+    .filter((item) => item && typeof item.slug === 'string')
+    .map((item) => ({
+      slug: item.slug,
+      displayName: item.display_name || item.slug,
+      defaultReasoningLevel: item.default_reasoning_level || null,
+      reasoningLevels: Array.isArray(item.supported_reasoning_levels)
+        ? item.supported_reasoning_levels
+            .map((entry) => (typeof entry === 'string' ? entry : entry?.effort))
+            .filter(Boolean)
+        : [],
+      visibility: item.visibility || null,
+    }));
+  return { exists: true, cachePath, models };
+}
+
+export function isWriteLockConflict(text) {
+  if (!text) return false;
+  return WRITE_LOCK_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export function extractThreadIdFromEvents(events, fallback = null) {
+  for (const event of events) {
+    if (typeof event?.thread_id === 'string' && event.thread_id) {
+      return event.thread_id;
+    }
+    if (typeof event?.session_id === 'string' && event.session_id) {
+      return event.session_id;
+    }
+    if (typeof event?.thread?.id === 'string' && event.thread.id) {
+      return event.thread.id;
+    }
+  }
+  return fallback;
+}
+
+export function extractLastMessageFromEvents(events) {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i];
+    if (ev?.type === 'item.completed' && ev?.item?.type === 'agent_message') {
+      if (typeof ev.item.text === 'string' && ev.item.text.trim()) {
+        return ev.item.text;
+      }
+    }
+    if (typeof ev?.last_agent_message === 'string' && ev.last_agent_message.trim()) {
+      return ev.last_agent_message;
+    }
+  }
+  return '';
+}
+
+/**
+ * Build argv for `codex exec` / `codex exec resume` / `codex exec fork`.
+ *
+ * Always emits explicit `sandbox_mode` and `approval_policy` on every turn so
+ * a previous `discuss` (read-only) turn can never silently lock a subsequent
+ * `exec` (writable) resume turn.
+ */
+export function buildCodexArgs({
+  action = 'new',
+  mode = 'discuss',
+  sandbox = null,
+  threadId = null,
+  model = null,
+  reasoningEffort = null,
+  outputFile = null,
+  cwd = null,
+  skipGitRepoCheck = false,
+  extraArgs = [],
+}) {
+  if (mode !== 'discuss' && mode !== 'exec') {
+    throw new Error(`Invalid mode "${mode}". Expected "discuss" or "exec".`);
+  }
+  if (!['new', 'resume', 'fork'].includes(action)) {
+    throw new Error(`Invalid action "${action}". Expected "new", "resume", or "fork".`);
+  }
+  if ((action === 'resume' || action === 'fork') && !threadId) {
+    throw new Error(`Action "${action}" requires a threadId.`);
+  }
+
+  const sandboxMode =
+    mode === 'discuss'
+      ? 'read-only'
+      : sandbox || 'danger-full-access';
+
+  const args = ['exec'];
+  if (action === 'resume') args.push('resume');
+  if (action === 'fork') args.push('fork');
+
+  if (action === 'new' && cwd) {
+    args.push('-C', cwd);
+  }
+
+  if (model) {
+    args.push('-m', model);
+  }
+  if (reasoningEffort) {
+    args.push('-c', `model_reasoning_effort=${reasoningEffort}`);
+  }
+
+  args.push('-c', `sandbox_mode=${sandboxMode}`);
+  args.push('-c', 'approval_policy=never');
+
+  if (skipGitRepoCheck) {
+    args.push('--skip-git-repo-check');
+  }
+
+  args.push('--json');
+
+  if (outputFile) {
+    args.push('-o', outputFile);
+  }
+
+  if (Array.isArray(extraArgs) && extraArgs.length > 0) {
+    args.push(...extraArgs);
+  }
+
+  if (action === 'resume' || action === 'fork') {
+    args.push(threadId);
+  }
+
+  // Always read prompt from stdin to eliminate shell quoting/backtick hazards.
+  args.push('-');
+
+  return args;
+}
+
+function validateModelAgainstCache(model, reasoningEffort, env) {
+  if (!model) return;
+  const cache = readCodexModelsCache(env);
+  if (!cache.exists || cache.models.length === 0) return;
+  const found = cache.models.find((m) => m.slug === model);
+  if (!found) {
+    const slugs = cache.models.map((m) => m.slug).join(', ');
+    throw new Error(
+      `Model "${model}" not found in ${cache.cachePath}. Available slugs: ${slugs}. Pass --skip-model-check to bypass.`,
+    );
+  }
+  if (
+    reasoningEffort &&
+    found.reasoningLevels.length > 0 &&
+    !found.reasoningLevels.includes(reasoningEffort)
+  ) {
+    throw new Error(
+      `Reasoning effort "${reasoningEffort}" is not listed for "${model}". Supported: ${found.reasoningLevels.join(', ')}. Pass --skip-model-check to bypass.`,
+    );
+  }
+}
+
+export const codexRunner = {
+  id: 'codex',
+  displayName: 'OpenAI Codex CLI',
+  status: 'ready',
+  envVar: 'CODEX_BIN',
+
+  async doctor({ env = process.env } = {}) {
+    const resolved = await resolveCodexBinary(env);
+    const cache = readCodexModelsCache(env);
+    if (!resolved) {
+      return {
+        ok: false,
+        runner: 'codex',
+        binary: null,
+        source: null,
+        version: null,
+        modelsCache: {
+          exists: cache.exists,
+          path: cache.cachePath,
+          count: cache.models.length,
+        },
+        message:
+          'Could not locate codex binary via CODEX_BIN, PATH, or Windows OpenAI.Codex Appx package.',
+      };
+    }
+
+    let version = null;
+    try {
+      const verRes = await spawnCollect(resolved.path, ['--version'], {
+        env,
+        timeoutMs: 10000,
+      });
+      if (verRes.exitCode === 0) {
+        version = verRes.stdout.trim() || verRes.stderr.trim() || null;
+      }
+    } catch {
+      version = null;
+    }
+
+    return {
+      ok: true,
+      runner: 'codex',
+      binary: resolved.path,
+      source: resolved.source,
+      version,
+      modelsCache: {
+        exists: cache.exists,
+        path: cache.cachePath,
+        count: cache.models.length,
+      },
+    };
+  },
+
+  async listModels({ env = process.env } = {}) {
+    const cache = readCodexModelsCache(env);
+    return {
+      ok: cache.exists,
+      runner: 'codex',
+      source: cache.cachePath,
+      models: cache.models,
+      message: cache.exists
+        ? undefined
+        : `Codex models cache not found at ${cache.cachePath}.`,
+    };
+  },
+
+  async run(request) {
+    const {
+      cwd,
+      prompt,
+      mode = 'discuss',
+      sandbox = null,
+      action = 'new',
+      threadId = null,
+      model = null,
+      reasoningEffort = null,
+      autoFork = true,
+      skipModelCheck = false,
+      skipGitRepoCheck = false,
+      outputFile = null,
+      timeoutMs = 0,
+      extraArgs = [],
+      env = process.env,
+    } = request;
+
+    if (!prompt || !prompt.trim()) {
+      throw new Error('Prompt is empty. Pass --prompt, --prompt-file, or pipe via stdin.');
+    }
+
+    if (!skipModelCheck) {
+      validateModelAgainstCache(model, reasoningEffort, env);
+    }
+
+    const resolved = await resolveCodexBinary(env);
+    if (!resolved) {
+      throw new Error(
+        'Codex CLI binary not found. Set CODEX_BIN, add codex to PATH, or install OpenAI.Codex.',
+      );
+    }
+
+    const managedOutput = !outputFile;
+    const effectiveOutputFile =
+      outputFile ||
+      path.join(
+        os.tmpdir(),
+        `cml-codex-out-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.txt`,
+      );
+
+    const invokeOnce = async (effectiveAction, targetThreadId) => {
+      if (fs.existsSync(effectiveOutputFile)) {
+        fs.unlinkSync(effectiveOutputFile);
+      }
+      const args = buildCodexArgs({
+        action: effectiveAction,
+        mode,
+        sandbox,
+        threadId: targetThreadId,
+        model,
+        reasoningEffort,
+        outputFile: effectiveOutputFile,
+        cwd,
+        skipGitRepoCheck,
+        extraArgs,
+      });
+      const proc = await spawnCollect(resolved.path, args, {
+        cwd,
+        env,
+        stdinText: prompt,
+        timeoutMs,
+      });
+      const events = parseJsonLines(proc.stdout);
+      const discoveredThreadId = extractThreadIdFromEvents(
+        events,
+        effectiveAction === 'resume' ? targetThreadId : null,
+      );
+      let lastMessage = '';
+      if (fs.existsSync(effectiveOutputFile)) {
+        lastMessage = fs.readFileSync(effectiveOutputFile, 'utf8').trim();
+      }
+      if (!lastMessage) {
+        lastMessage = extractLastMessageFromEvents(events).trim();
+      }
+      return { proc, events, discoveredThreadId, lastMessage, args };
+    };
+
+    try {
+      let attempt = await invokeOnce(action, threadId);
+      let effectiveAction = action;
+      let forkedFrom = action === 'fork' ? threadId : null;
+
+      if (
+        attempt.proc.exitCode !== 0 &&
+        action === 'resume' &&
+        autoFork &&
+        isWriteLockConflict(`${attempt.proc.stderr}\n${attempt.proc.stdout}`)
+      ) {
+        forkedFrom = threadId;
+        effectiveAction = 'fork';
+        attempt = await invokeOnce('fork', threadId);
+      }
+
+      const ok = attempt.proc.exitCode === 0 && !attempt.proc.timedOut;
+      return {
+        ok,
+        runner: 'codex',
+        binary: resolved.path,
+        binarySource: resolved.source,
+        mode,
+        action: effectiveAction,
+        forkedFrom,
+        threadId: attempt.discoveredThreadId,
+        model,
+        reasoningEffort,
+        exitCode: attempt.proc.exitCode,
+        timedOut: attempt.proc.timedOut,
+        lastMessage: attempt.lastMessage,
+        stderr: attempt.proc.stderr.trim(),
+        outputFile: managedOutput ? null : effectiveOutputFile,
+      };
+    } finally {
+      if (managedOutput && fs.existsSync(effectiveOutputFile)) {
+        try {
+          fs.unlinkSync(effectiveOutputFile);
+        } catch {
+          // Best-effort temp cleanup.
+        }
+      }
+    }
+  },
+};
