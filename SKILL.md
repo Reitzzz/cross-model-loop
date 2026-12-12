@@ -1,6 +1,6 @@
 ---
 name: cross-model-loop
-description: Orchestrate a primary agent (reviewer/integrator) with an external coding-agent CLI runner (Codex CLI today; extensible to DeepSeek Harness and Grok Build) in a strict discuss -> branch implement -> independent review -> bounded rework -> release-gate/closeout loop. Use when collaborating across models/agents to fix batched issues, ship multi-step features with dual-agent verification, or resume an in-flight cross-model batch. Do not trigger for single-agent edits or read-only Q&A.
+description: Orchestrate a primary agent (reviewer/integrator) with an external coding-agent CLI runner (Codex CLI today; extensible to DeepSeek Harness and Grok Build) through read-only alignment, branch implementation, independent review, bounded rework, and release gating. Use when collaborating across models/agents to fix batched issues, ship multi-step features with dual-agent verification, or resume an in-flight cross-model batch. Do not trigger for single-agent edits or read-only Q&A.
 ---
 
 # Cross-Model Loop
@@ -61,10 +61,9 @@ Never let the external runner edit files before scope and boundaries are aligned
      --batch "<BATCH_LABEL>" \
      --prompt-file <TEMP_PROMPT_FILE> --json
    ```
-3. Evaluate every candidate defect using **combined evidence** (runtime results, logs, static code paths, and contract/security invariants):
-   - Purely speculative items with no concrete trigger path or contract basis -> drop and document why.
-   - Real defects proven by code path, logs, or contract invariants that are hard to reproduce deterministically locally (e.g. races, intermittent concurrency, real-device-only paths) -> **do not drop**; align on the fix, deterministic proxy tests, and explicit verification boundaries.
-   - Product semantics or compatibility ambiguity -> resolve via repo evidence first; if still ambiguous, **stop and ask the user** before implementing.
+3. **Admit a bug fix only on evidence.** Before assigning a fix or rework, record the affected revision, supported entry point and trigger, expected versus observed behavior, and evidence limits. Admit a finding when a supported path reproduces it, or when code, logs, or a deterministic test establish a reachable path and a violated contract. Intermittent or device-only defects do not need a local reproduction if the evidence establishes the defect; align on a proxy test and state its limits. Do not require a bug reproduction for a new feature.
+   - A failed reproduction is not proof of impossibility. To reject a path as unreachable, cite the lock, transaction, constraint, or deployment boundary that rules it out. Synthetic-only failures without a supported path or violated contract are hardening, not required fixes. Inconclusive findings stay read-only.
+   - Resolve ambiguity about product behavior or public contracts from repository evidence first. If a decision is still needed, ask the user and record it in the handoff or an existing relevant root `docs/` document. Do not create a dedicated escalation file. Pause only dependent work.
 
 Completion criterion: both agents agree on behavioral boundaries, implementation scope, acceptance criteria, non-goals, and triggered skills. Exact file lists may adjust reasonably during implementation for tightly coupled callers/types/tests; scope-expanding changes return to alignment first.
 
@@ -99,9 +98,8 @@ Treat every claim in the external runner's report as **unverified** until you ob
    - Inspect the full diff, commit sequence, and surrounding callers/tests using `code-review-and-quality`.
    - Independently execute the repo's applicable tests, linters, typechecks, doc/i18n/secret checks, and build (plus any checks blocked by the runner's sandbox, such as real-browser, network, or DB verification).
    - If an unrelated test flakes under parallel load, re-run it isolated (or against the base commit) to prove whether it is pre-existing.
-2. **Classify findings with file/line evidence** into two tiers:
-   - **Blocking (Critical / Required)**: correctness, security, data integrity, contract breach, missing required check. Use Required whenever an issue warrants a rework round on its own.
-   - **Non-blocking (Optional / Nit / FYI)**: consistency, readability, minor hardening, doc drift, or observations requiring no change. Never opens a rework round on its own.
+2. **Assess before seeing upstream labels.** When commissioning an independent review, provide source locations, trigger, observations, and applicable contracts, without the upstream severity or blocking recommendation. Preserve the original report separately. A reviewer already exposed to it can reassess, but do not call that first pass blind. After recording an independent verdict, compare any disagreement on reachability, impact, and which action it blocks. Merge findings with the same root cause without losing distinct regression cases.
+3. **Classify findings with file/line evidence.** Record severity and what the finding blocks separately: `merge`, `release/cutover only`, or `neither`. Only unresolved merge blockers require a pre-merge rework round. Missing mandatory evidence blocks only the action that requires it; do not call it a confirmed defect. Send the implementer the final decision, not the upstream label.
 
 Completion criterion: full diff audited, independent verification observed, and findings classified.
 
@@ -145,6 +143,6 @@ Execute **only** the integration actions covered by explicit user authorization;
 
 - **Hard security boundary**: Never read, print, or commit runner credentials (e.g. `~/.codex/auth.json`, `.sandbox-secrets`) or repo `.env` files.
 - **Built-in CLI safeguards**: `cml.mjs` dynamically resolves binaries (including Windows Store Appx updates), enforces explicit `sandbox_mode` (`read-only` / `workspace-write` default) and rejects conflicting `extraArgs`, pipes prompts via `stdin` (`shell: false`), preserves existing state and `--output-file` on failed runs, and auto-forks on active writer-lock conflicts without deleting `.lock` files.
-- Prompt skeletons (self-contained per turn): [references/prompt-templates.md](references/prompt-templates.md)
+- Prompt skeletons and optional role/model overlays (paste into the actual turn): [references/prompt-templates.md](references/prompt-templates.md)
 - Skill triggers, conflicts, and visibility: [references/skills.md](references/skills.md)
 - Runner adapters and extension guide: [references/runners.md](references/runners.md)

@@ -6,6 +6,13 @@ Write the rendered prompt to an OS temp file and pass it via `--prompt-file <pat
 
 ---
 
+Choose the prompt by the turn's role, not its place in the agent hierarchy. A delegated reviewer is a reviewer. Paste the matching short overlay into the actual prompt if the model family is known; otherwise use the common rules. These are emphasis cues, not different acceptance thresholds.
+
+| Model family | Reviewer | Implementer / rework |
+| --- | --- | --- |
+| GPT / Codex | Before calling an edge case blocking, point to a supported reachable call path or a violated invariant and its impact. Do not treat a synthetic example as production evidence or dismiss a proved race because timing is rare. | Tie each new fallback, retry, validation branch, or abstraction to a current caller, explicit contract, or confirmed failure. Leave speculative hardening out; keep necessary regression tests. |
+| Gemini | Separate direct reproduction, controlled fixtures, static inference, and untested paths. Do not infer general unavailability from one failed access method or production readiness from local checks. | For each acceptance criterion, separate what changed, what was verified, and what was not. Give the command and observed result for every pass claim. A mock pass is not an end-to-end or production pass. |
+
 ## 1. Read-Only Alignment (`--mode discuss`)
 
 ```markdown
@@ -20,8 +27,10 @@ Context & candidate scope:
 - <Item 1: problem statement, relevant file:line, logs/contract evidence>
 - <Item 2: ...>
 
+<Selected reviewer overlay, if applicable>
+
 Please inspect the relevant code and respond concisely on:
-1. Evidence check per item: confirm whether each item is backed by runtime results, logs, static code paths, or contract invariants. Flag purely speculative items (no trigger path or contract basis) to drop; for real defects that are hard to reproduce locally (races, device-only paths), propose the fix plus deterministic proxy tests and manual verification boundaries.
+1. Evidence check per item: record the affected revision, supported entry point, trigger, expected versus observed behavior, and evidence limits. Confirm whether each item is backed by runtime results, logs, static code paths, or contract invariants. Flag purely speculative items (no trigger path or contract basis) to drop; for real defects that are hard to reproduce locally (races, device-only paths), explain why the condition is reachable and propose a deterministic check or a manual verification boundary. Leave inconclusive items read-only.
 2. Behavioral boundaries, expected implementation scope, key files/interfaces, edge cases, and non-goals.
 3. Required verification (unit / integration / build / browser / DB) and any checks likely blocked inside a `workspace-write` sandbox.
 4. Triggered skills recommended for implementation, plus any genuine product or compatibility ambiguity that needs a decision before coding.
@@ -52,9 +61,12 @@ Non-interactive rule:
 - No user is present in this turn. If a skill or ambiguity requires a decision, pause any step that depends on it and list the question with concrete evidence in your reply for the primary agent to resolve.
 
 Agreed scope & acceptance criteria:
+- For bug fixes, include only confirmed findings with the reachable path or violated contract; list deferred or unverified items under non-goals. Do not change public contracts to satisfy a mock.
 - <Final aligned bullet 1>
 - <Final aligned bullet 2>
 - Non-goals: <Explicitly out-of-scope items>
+
+<Selected implementer overlay, if applicable>
 
 Verification & report requirements:
 - Add fail-first regression tests covering the real code path where applicable.
@@ -66,7 +78,17 @@ Verification & report requirements:
 
 ---
 
-## 3. Rework Turn (`--mode exec`, Round N of MAX)
+## 3. Independent Review Turn (read-only)
+
+```text
+Review <BASE>..<HEAD> in <CWD> without editing. Use the relevant review skill if available. Apply a reviewer overlay only if one is included below.
+Candidate evidence: <file:line, supported entry point, trigger, expected behavior, observed evidence and limits>. Omit upstream severity, blocking recommendations, and wording that reveals the prior verdict.
+For each root cause, keep distinct failing scenarios. Report independently: evidence level, production reachability, impact, severity, and whether it blocks merge, rollout only, or neither. Separate a missing required verification from a demonstrated runtime defect. A test that already fails on the same mechanism does not need a duplicate; a mock that bypasses the mechanism does not establish coverage.
+Record the first verdict before any comparison with upstream labels. If already exposed to those labels, identify the result as a reassessment.
+<Selected reviewer overlay, if applicable>
+```
+
+## 4. Rework Turn (`--mode exec`, Round N of MAX)
 
 ```markdown
 Independent review rework for <BATCH_ID> (Rework Round <N>/<MAX>).
@@ -85,11 +107,13 @@ Skills for this turn:
 - `code-review-and-quality`: self-review the fixes.
 - <CONDITIONAL/OPTIONAL_SKILL>: <only if triggered by these fixes>
 
-Blocking — address every item (with regression tests where applicable):
+Blocking — address the confirmed items below (final adjudication only; omit upstream labels). Reuse existing regression coverage when it demonstrably fails on the same mechanism:
 1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
 
 Non-blocking — included only because this rework round is already open; fix only when in-scope, cheap, and clearly correct, otherwise skip with a one-line reason:
 2. [Optional|Nit|FYI] `<file>:<line>` — <Observation>. Suggested change (may be none): <Suggestion>.
+
+<Selected implementer overlay, if applicable>
 
 Verification & report requirements:
 - If you believe a blocking item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the primary agent to rule on.
