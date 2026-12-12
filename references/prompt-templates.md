@@ -54,14 +54,16 @@ Verification & self-review requirements:
 Second-pass independent review findings for <BATCH_ID> (Rework Round <N>/<MAX>).
 
 Current branch: `<FEATURE_BRANCH>`@`<HEAD_SHA>`
-Please address ALL items below (Required, Optional, Nit, and FYI) with targeted fixes and regression tests where applicable. Keep changes scoped to this batch.
+Keep changes scoped to this batch.
 
-Findings:
-1. [<Severity>] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
-2. [<Severity>] `<file>:<line>` — ...
+Blocking — fix every item, with regression tests where applicable:
+1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
+
+Non-blocking — this round is already open, so change these only when the fix is cheap and clearly correct; otherwise skip the item with a one-line reason:
+2. [Optional|Nit|FYI] `<file>:<line>` — <Observation>. Suggested change (may be none): <Suggestion>.
 
 After fixing:
 - Re-run all affected tests and repo gates; report exact results.
 - Commit locally on `<FEATURE_BRANCH>` (do NOT merge or push).
-- If you believe any item is factually incorrect, cite exact code/runtime evidence instead of silently skipping it.
+- If you believe a blocking item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the reviewer to rule on.
 ```

@@ -8,7 +8,7 @@ Primary Agent (Reviewer / Integrator)
    ├─ 1. Read-only alignment  ──► External Runner (discuss / read-only)
    ├─ 2. Branch implementation ──► External Runner (exec / writable, local commit only)
    ├─ 3. Independent full review & verification (Primary Agent re-runs checks)
-   ├─ 4. Bounded rework loop (all severities incl. Optional/Nit/FYI, max 3 rounds)
+   ├─ 4. Bounded rework loop (blocking findings only, max 3 rounds; non-blocking items ride along)
    └─ 5. --no-ff merge, push, close issue, update cross-session handoff state
 ```
 

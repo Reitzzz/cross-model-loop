@@ -75,25 +75,31 @@ Treat every claim in the external runner's report as **unverified** until you ob
 1. Inspect the full diff (`git diff <BASE>..HEAD`) and read surrounding callers/tests—not just changed hunks.
 2. Independently run the repo's real test suites, linters, typechecks, doc/i18n/secret checks, and build (plus real-browser/DB checks when behavior touches UI or migrations).
 3. If an unrelated test flakes under parallel load, re-run it isolated (or against base commit) to prove whether it is pre-existing rather than hand-waving it away.
-4. Classify every concrete finding with file/line evidence:
-   - **Critical / Required**: correctness, security, data integrity, contract breach, missing required check.
-   - **Optional / Nit / FYI**: consistency, edge-case hardening, readability, doc/line-reference drift, flaky timing in tests.
+4. Classify every concrete finding with file/line evidence into the two tiers that decide whether it blocks the merge:
+   - **Blocking (Critical / Required)**: correctness, security, data integrity, contract breach, missing required check. Label a concern Required whenever it matters enough to be worth a rework round on its own.
+   - **Non-blocking (Optional / Nit / FYI)**: consistency, edge-case hardening, readability, doc/line-reference drift, flaky timing in tests, or an observation that needs no change. Never opens a rework round on its own.
 
 Completion criterion: full diff audited, all local checks independently observed, and findings list finalized.
 
-## 4. Bounded Rework Loop (All Severities, Max 3 Rounds)
+## 4. Bounded Rework Loop (Blocking Findings Only, Max 3 Rounds)
 
-When **any** finding remains (including Optional, Nit, and FYI):
+A rework round opens only when at least one **blocking** finding is open. Non-blocking findings never open a round on their own.
 
 1. Check `reworkRound` against `maxReworkRounds` (default `3`).
-2. If under the cap, increment `--rework-round`, send the numbered findings with exact file/line references back to the runner via `--mode exec --session auto`, and return to Step 3 to re-verify independently.
-3. If the cap is reached and only subjective/stylistic disagreement remains, pause and escalate the remaining diff to the user with both positions.
+2. If under the cap, increment `--rework-round` and send the findings back to the runner via `--mode exec --session auto` in two labelled groups:
+   - **Blocking**: fix every item, with exact file/line references.
+   - **Non-blocking**: included only because this round is already open. The runner changes an item when the fix is cheap and clearly correct, and otherwise skips it with a one-line reason.
 
-Completion criterion: zero open findings from both agents, or user decision recorded after cap.
+   Then return to Step 3 to re-verify independently.
+3. If the cap is reached with a blocking finding still open, pause and escalate the remaining diff to the user with both positions.
+
+When no blocking finding is open, proceed to Step 5 as-is: leftover non-blocking findings are neither escalated nor treated as open disagreement. Carry them into the handoff `--notes` so a later batch can pick them up.
+
+Completion criterion: zero open blocking findings, or a user decision recorded after the cap.
 
 ## 5. Closeout, Integration & Handoff
 
-Only after Step 3 + Step 4 reach zero open findings and within explicit user authorization:
+Only after Step 3 + Step 4 reach zero open blocking findings, and within explicit user authorization:
 
 1. Merge the feature branch into the base branch with `--no-ff` (preserving batch history).
 2. Push to the authorized remote and close matching issues if authorized.
