@@ -1,30 +1,32 @@
 ---
 name: cross-model-loop
-description: Orchestrate a primary agent (reviewer/integrator) with an external coding-agent CLI runner (Codex CLI today; extensible to DeepSeek Harness and Grok Build) in a strict discuss -> branch implement -> independent full review -> bounded rework -> merge loop. Use when collaborating across models/agents to fix batched issues, ship multi-step features with dual-agent verification, or resume an in-flight cross-model batch. Do not trigger for single-agent edits or read-only Q&A.
+description: Orchestrate a primary agent (reviewer/integrator) with an external coding-agent CLI runner (Codex CLI today; extensible to DeepSeek Harness and Grok Build) in a strict discuss -> branch implement -> independent review -> bounded rework -> release-gate/closeout loop. Use when collaborating across models/agents to fix batched issues, ship multi-step features with dual-agent verification, or resume an in-flight cross-model batch. Do not trigger for single-agent edits or read-only Q&A.
 ---
 
 # Cross-Model Loop
 
-The **primary agent** owns scope alignment, independent verification, full second-pass review, git merge/push, and issue closure. The **external runner** owns branch implementation, self-tests, self-review, local commits, and rework. Neither side skips the other's gate.
+The **primary agent** owns scope alignment, branch/worktree setup, staging and atomic local commits (by default), independent review and verification, final release gating, and any authorized merge/push/issue closure. The **external runner** owns sandboxed code implementation, available self-tests, self-review, rework, and commit-split recommendations. Neither side skips the other's gate.
 
 Host repo `AGENTS.md` / `CLAUDE.md` and direct user instructions override defaults here.
 
 All wrapper commands run via Node from this skill's directory (`<SKILL_DIR>/scripts/cml.mjs`). Never assemble raw shell strings for prompts—write prompts to a temp file or pipe via stdin through `cml.mjs`.
 
-## Skills
+## Skills & Escalation
 
-Three skills form the default toolchain. Their behavior is mandatory on every batch; the skill itself is the default implementation, so produce the same behavior by hand when one is not installed.
+`cross-model-loop` coordinates the collaboration loop and delegates specialized engineering rules to dedicated skills rather than duplicating them:
 
-| Skill | Who | Where |
-| --- | --- | --- |
-| `code-review-and-quality` | Both sides | Runner self-review in Steps 2 and 4; primary agent's second review in Step 3 |
-| `github-push` | Both sides | Runner's atomic local commits in Steps 2 and 4; primary agent's sequence audit, merge, and push in Steps 3 and 5 |
-| `write-notes-like-deepseek` | Runner | Decision-note judgment in Steps 2 and 4 |
+- **Core skills**:
+  - `code-review-and-quality`: runner self-review (Steps 2 and 4) and primary agent independent review (Step 3).
+  - `github-push`: atomic commit planning, local commit creation, and any authorized merge/push (delegated by business purpose and dependency order—do not invent conflicting split rules here).
+- **Conditional & task-driven skills**:
+  - `write-notes-like-deepseek`: attach when the host repo uses decision notes or the batch introduces a non-trivial behavior/architecture/contract/process change that warrants a decision record; follow host repo documentation conventions.
+  - Other optional skills (`diagnosing-bugs`, `api-and-interface-design`, `documentation-and-adrs`, etc.): attach only when triggered by the batch.
 
-- **Name them in every exec prompt.** A skill the prompt leaves unnamed is used only if the runner happens to trigger it on its own.
-- **No user sits in a runner turn.** These skills pause to ask the user, for example whether to create `docs/decisions/` or whether to delete dead code. Tell the runner to put each question in its reply, and relay it to the user yourself.
+See [references/skills.md](references/skills.md) for triggers, conflicts, and skill visibility across agents. If a core skill is not installed, preserve its engineering goal (structured self-review, atomic commits) without trying to reproduce every missing rule mechanically.
 
-Every other skill is optional: attach it when the batch hits its trigger, and name it in that batch's prompt. [references/skills.md](references/skills.md) lists the candidates with a trigger for each; read it when writing an exec prompt and before the Step 3 review, and skip any listed skill that is not installed. The runner sees only the shared skills directory (`~/.agents/skills`), so a skill installed only for the primary agent is applied by the primary agent in its own step.
+**Runner questions & escalation**:
+- A runner turn is non-interactive. Instruct the runner to pause any step blocked on an open question and list the question with concrete evidence in its reply.
+- The **primary agent** investigates and decides internal implementation details itself; escalate to the user only for material product/contract ambiguity, high-cost trade-offs, or actions outside existing authorization.
 
 ## 0. Preflight & Handoff Recovery
 
@@ -35,18 +37,20 @@ node <SKILL_DIR>/scripts/cml.mjs state show --cwd <REPO> --json
 node <SKILL_DIR>/scripts/cml.mjs doctor --runner <RUNNER> --json
 ```
 
-1. **Read handoff state**: Check `runner`, `model`, `reasoningEffort`, `threadId`, `batch`, `queue`, and `pauseReason`.
-2. **Verify runner & models**: If switching models or choosing a new one, inspect available slugs read-only via `cml.mjs models --runner <RUNNER>`.
-3. **Cache discipline**:
-   - Same runner + same model within a batch/series: reuse the thread (`--session auto` resolves to `resume`) to keep prefix cache warm.
-   - Switching runner or model, or starting an unrelated major series after a bloated session: start a fresh thread (`--session new`; `--session auto` also enforces this automatically on runner/model change).
-4. **Confirm open-batch defaults only when unclear**: If target batch order, merge/push permission, or runner/model preference is unstated, ask once concisely; otherwise continue using established repo preferences.
+1. **Read handoff state**: Check `runner`, `model`, `reasoningEffort`, `threadId`, `batch`, `branch`, `queue`, `pauseReason`, and `notes`.
+2. **Record workspace baseline**: Inspect current branch, base SHA, staged, unstaged, and untracked files. Read-only discussion is allowed on a dirty working tree; **never** `stash`, reset, or clean existing user changes to make a tree look clean.
+3. **Verify runner & models**: If switching models or choosing a new one, inspect available slugs read-only via `cml.mjs models --runner <RUNNER>`.
+4. **Session & cache discipline**:
+   - Thread reuse is scoped to the **same execution worktree**.
+   - Same worktree + same runner + same model: reuse the thread (`--session auto` resolves to `resume`) to keep prefix cache warm.
+   - Switching runner or model, switching to a separate worktree, or starting an unrelated major series after a bloated session: start a fresh thread (`--session new` with an explicit alignment summary; `--session auto` also enforces a fresh thread on runner/model change within a worktree).
+5. **Check authorization & defaults**: Note what Git actions are already authorized (local branch/commits only, merge, push, branch cleanup, issue closure). Ask once concisely only when critical scope, model preference, or required authorization is unclear.
 
-Completion criterion: clean git baseline confirmed, runner binary healthy, and thread plan (`new` / `resume` / `fork`) settled.
+Completion criterion: workspace baseline and existing authorizations recorded, runner healthy, and execution directory / thread plan settled.
 
 ## 1. Read-Only Alignment (`--mode discuss`)
 
-Never let the external runner edit files before scope and edge cases are aligned.
+Never let the external runner edit files before scope and boundaries are aligned.
 
 1. Read relevant source files, tests, and repo docs yourself first so you bring grounded facts.
 2. Write the alignment brief to an OS temp file (see [prompt templates](references/prompt-templates.md)) and dispatch:
@@ -57,81 +61,90 @@ Never let the external runner edit files before scope and edge cases are aligned
      --batch "<BATCH_LABEL>" \
      --prompt-file <TEMP_PROMPT_FILE> --json
    ```
-3. Jointly eliminate **over-defensive code**, unverifiable theoretical branches, and un-reproducible bugs:
-   - Un-reproducible or purely speculative item -> skip and document why.
-   - Real-device-only final verification (e.g. mobile WebView, native IME) -> cover locally with deterministic tests and record the exact manual verification boundary.
-   - Product semantics or data-metric ambiguity (e.g. hiding vs. changing user-visible numbers) -> **stop and ask the user** with concrete evidence before implementing.
+3. Evaluate every candidate defect using **combined evidence** (runtime results, logs, static code paths, and contract/security invariants):
+   - Purely speculative items with no concrete trigger path or contract basis -> drop and document why.
+   - Real defects proven by code path, logs, or contract invariants that are hard to reproduce deterministically locally (e.g. races, intermittent concurrency, real-device-only paths) -> **do not drop**; align on the fix, deterministic proxy tests, and explicit verification boundaries.
+   - Product semantics or compatibility ambiguity -> resolve via repo evidence first; if still ambiguous, **stop and ask the user** before implementing.
 
-Completion criterion: both agents agree on exact files, behavioral boundaries, test cases, and non-goals, with zero unresolved product questions.
+Completion criterion: both agents agree on behavioral boundaries, implementation scope, acceptance criteria, non-goals, and triggered skills. Exact file lists may adjust reasonably during implementation for tightly coupled callers/types/tests; scope-expanding changes return to alignment first.
 
-## 2. External Runner Implementation (`--mode exec`)
+## 2. Sandboxed Implementation & Local Commit (`--mode exec`)
 
-Dispatch the agreed scope in writable mode:
+1. **Prepare a clean execution directory & branch (primary agent)**:
+   - On first implementation: if the original working tree is clean, create a fresh `<FEATURE_BRANCH>` from the aligned base SHA. If the original working tree has user changes, create an isolated `git worktree` + `<FEATURE_BRANCH>` from the aligned base SHA (record the worktree path in the original repo's handoff `--notes`, use `--cwd <WORKTREE>` and `--session new` with the aligned summary for the first turn, then `--session auto` for subsequent turns inside that worktree).
+   - Exception: running in-place on a dirty tree is allowed only when no branch switch is needed, modified files and staging are strictly isolated from user changes, and test results are unaffected.
+   - Always verify the execution directory's branch and `HEAD` SHA before dispatching.
+2. **Dispatch the runner (`workspace-write` by default)**:
+   ```bash
+   node <SKILL_DIR>/scripts/cml.mjs run \
+     --cwd <EXEC_DIR> --runner <RUNNER> --mode exec \
+     --model <MODEL> --reasoning <LEVEL> \
+     --batch "<BATCH_LABEL>" --branch "<FEATURE_BRANCH>" \
+     --prompt-file <TEMP_PROMPT_FILE> --json
+   ```
+   - `cml.mjs` passes explicit `sandbox_mode=workspace-write` and `approval_policy=never` by default (Codex keeps `.git` metadata read-only under `workspace-write`, including worktree `.git` pointers).
+   - The runner implements the agreed scope, runs available tests inside the sandbox, performs self-review (`code-review-and-quality`), updates decision notes only when triggered, and returns a summary with proposed atomic commit groupings plus any sandbox-blocked checks.
+   - Pass `--sandbox danger-full-access` only when a turn genuinely requires elevated privileges and user authorization covers the impact; **never** auto-escalate on command failure.
+3. **Commit the candidate revision (primary agent)**:
+   - Inspect the runner's changes and proposed split, verify staged scope and basic checks, and create clean atomic local commits on `<FEATURE_BRANCH>` via `github-push`.
+   - Record the resulting commit SHA (`H1`) and confirm the execution working tree is clean (and any original user changes outside the batch are untouched).
 
-```bash
-node <SKILL_DIR>/scripts/cml.mjs run \
-  --cwd <REPO> --runner <RUNNER> --mode exec \
-  --model <MODEL> --reasoning <LEVEL> \
-  --batch "<BATCH_LABEL>" --branch "<FEATURE_BRANCH>" \
-  --prompt-file <TEMP_PROMPT_FILE> --json
-```
+Completion criterion: runner exits 0, candidate atomic local commit(s) recorded at `H1` on `<FEATURE_BRANCH>`, and execution directory is clean.
 
-Non-negotiable runner boundaries (include in every exec prompt):
-- Create a fresh feature branch from latest target base (e.g. `main`).
-- Follow fail-first regression testing and the repo conventions for i18n, docs, and secret checks.
-- Self-review with `code-review-and-quality` and pass the `write-notes-like-deepseek` write-or-not judgment.
-- Split work into **atomic local commits** via `github-push` (read its batch-splitting and commit sections, Sections 2, 4, and 5, before staging—separate independent fixes, feature layers, and closing docs, and verify each commit's staged scope). The external runner must never `git merge` into the main branch, `git push`, close issues, or touch production deployments.
-
-Completion criterion: runner exits 0, working tree is clean on the feature branch, and atomic local commits cleanly cover the agreed scope.
-
-## 3. Independent Second-Pass Review & Verification
+## 3. Independent Review & Verification
 
 Treat every claim in the external runner's report as **unverified** until you observe it yourself.
 
-1. Inspect the full diff (`git diff <BASE>..HEAD`), commit sequence (`git log --stat <BASE>..HEAD`), and surrounding callers/tests—not just changed hunks. Run the five-axis review from `code-review-and-quality` on it, and check commit atomicity against `github-push` Section 5 (if the runner bundled unrelated fixes, layers, or closing docs into one monolithic commit, either include the split in an already-open rework round or rewrite the local branch via `github-push` Section 6 before Step 5).
-2. Independently run the repo's real test suites, linters, typechecks, doc/i18n/secret checks, and build (plus real-browser/DB checks when behavior touches UI or migrations).
-3. If an unrelated test flakes under parallel load, re-run it isolated (or against base commit) to prove whether it is pre-existing rather than hand-waving it away.
-4. Classify every concrete finding with file/line evidence into the two tiers that decide whether it blocks the merge:
-   - **Blocking (Critical / Required)**: correctness, security, data integrity, contract breach, missing required check. Label a concern Required whenever it matters enough to be worth a rework round on its own.
-   - **Non-blocking (Optional / Nit / FYI)**: consistency, edge-case hardening, readability, doc/line-reference drift, flaky timing in tests, or an observation that needs no change. Never opens a rework round on its own.
+1. **Initial full review** (`BASE..H1`):
+   - Inspect the full diff, commit sequence, and surrounding callers/tests using `code-review-and-quality`.
+   - Independently execute the repo's applicable tests, linters, typechecks, doc/i18n/secret checks, and build (plus any checks blocked by the runner's sandbox, such as real-browser, network, or DB verification).
+   - If an unrelated test flakes under parallel load, re-run it isolated (or against the base commit) to prove whether it is pre-existing.
+2. **Classify findings with file/line evidence** into two tiers:
+   - **Blocking (Critical / Required)**: correctness, security, data integrity, contract breach, missing required check. Use Required whenever an issue warrants a rework round on its own.
+   - **Non-blocking (Optional / Nit / FYI)**: consistency, readability, minor hardening, doc drift, or observations requiring no change. Never opens a rework round on its own.
 
-Completion criterion: full diff audited, all local checks independently observed, and findings list finalized.
+Completion criterion: full diff audited, independent verification observed, and findings classified.
 
-## 4. Bounded Rework Loop (Blocking Findings Only, Max 3 Rounds)
+## 4. Bounded Rework Loop & Final Release Gate
 
-A rework round opens only when at least one **blocking** finding is open. Non-blocking findings never open a round on their own.
+A rework round opens **only** when at least one **blocking** finding is open (default cap: `maxReworkRounds = 3`).
 
-1. Check `reworkRound` against `maxReworkRounds` (default `3`).
-2. If under the cap, increment `--rework-round` and send the findings back to the runner via `--mode exec --session auto` in two labelled groups:
-   - **Blocking**: fix every item, with exact file/line references.
-   - **Non-blocking**: included only because this round is already open. The runner changes an item when the fix is cheap and clearly correct, and otherwise skips it with a one-line reason.
+1. **Dispatch targeted rework**:
+   - Verify `<EXEC_DIR>` is still on `<FEATURE_BRANCH>` at the last reviewed SHA (`H_prev`)—do **not** create a new branch.
+   - Increment `--rework-round` and dispatch via `--mode exec --session auto` (inside `<EXEC_DIR>`) with two labelled groups:
+     - **Blocking**: fix every item with file/line evidence (or dispute with concrete code/runtime evidence).
+     - **Non-blocking**: include only in-scope items with clear payoff; the runner fixes them if cheap and clearly correct, otherwise skips with a one-line reason.
+2. **Commit & incremental re-verification**:
+   - Primary agent reviews the runner's rework edits, creates atomic fix commit(s) (`H_next`) on `<FEATURE_BRANCH>` via `github-push` (no temporary WIP commits; keep meaningful fix commits or rewrite history only under `github-push` authorization).
+   - Re-verify the increment (`H_prev..H_next`): reproduce and confirm each blocking fix plus affected callers and targeted regressions.
+   - **Expand verification scope** when rework touches public interfaces, shared modules, dependencies/lockfiles, build/config, DB schema, cross-module flows, or whenever impact boundaries are uncertain.
+   - Repeat up to `maxReworkRounds`; if a blocking finding remains open at the cap, pause and escalate both positions to the user.
+3. **Final Release Gate (required before Step 5, regardless of merge authorization)**:
+   - Review the cumulative diff (`BASE..HEAD`) and commit sequence (`git log --stat BASE..HEAD`).
+   - Confirm that the **final `HEAD`** has real observed pass evidence for all mandatory project gates (and all change-triggered gates applicable to the cumulative diff). Previously observed primary-agent results on the exact same `HEAD` may be reused; never mark review passed with an unverified mandatory gate, and record any uncovered environment/CI boundaries explicitly.
+   - For leftover non-blocking findings, carry into handoff `--notes` **only** items with clear follow-up value; drop noise.
 
-   Then return to Step 3 to re-verify independently.
-3. If the cap is reached with a blocking finding still open, pause and escalate the remaining diff to the user with both positions.
+Completion criterion: zero open blocking findings (or user decision recorded at cap) and final release gate satisfied on final `HEAD`.
 
-When no blocking finding is open, proceed to Step 5 as-is: leftover non-blocking findings are neither escalated nor treated as open disagreement. Carry them into the handoff `--notes` so a later batch can pick them up.
+## 5. Authorized Closeout & Handoff
 
-Completion criterion: zero open blocking findings, or a user decision recorded after the cap.
+Execute **only** the integration actions covered by explicit user authorization; completing local branch implementation, independent review, and handoff state is a valid stopping point when merge/push is not authorized.
 
-## 5. Closeout, Integration & Handoff
-
-Only after Step 3 + Step 4 reach zero open blocking findings, and within explicit user authorization:
-
-1. Merge the feature branch into the base branch with `--no-ff` (preserving batch history), using `github-push` for the merge and push.
-2. Push to the authorized remote and close matching issues if authorized.
-3. Delete the merged local feature branch and verify `git status` is clean.
-4. **Never touch production deployment, server configs, or `.env`/credentials** unless separately and explicitly authorized.
-5. Update handoff state so any later session can resume immediately:
+1. **Local merge (if authorized)**: Merge `<FEATURE_BRANCH>` into the base branch via `github-push` (preserving batch history with `--no-ff` when appropriate). If the original working tree still has uncommitted user changes, do **not** force-switch or merge there—leave the verified `<FEATURE_BRANCH>` intact and report the state.
+2. **Push & cleanup (if separately authorized)**: Push to the authorized remote, delete the merged local feature branch (and clean up any temporary worktree created for this batch), and close matching issues only if authorized.
+3. **Hard boundary**: Never touch production deployments, server configs, or `.env`/credentials unless separately and explicitly authorized.
+4. **Update handoff state**:
    ```bash
    node <SKILL_DIR>/scripts/cml.mjs state set --cwd <REPO> \
      --status idle --batch "" --branch "" --rework-round 0 \
-     --queue "<REMAINING_BATCHES>" --notes "<BRIEF_HANDOFF>"
+     --queue "<REMAINING_BATCHES>" --notes "<VALUABLE_FOLLOWUPS_OR_WORKTREE_INFO>"
    ```
-   If the user asked to pause after a specific batch, set `--status paused --pause-reason "<REASON>"` and stop cleanly.
+   If pausing after a batch, set `--status paused --pause-reason "<REASON>"`.
 
-## Guardrails & Runner Details
+## Guardrails & References
 
 - **Hard security boundary**: Never read, print, or commit runner credentials (e.g. `~/.codex/auth.json`, `.sandbox-secrets`) or repo `.env` files.
-- **Built-in CLI hazard guards**: `cml.mjs` dynamically resolves binaries (including Windows Store Appx version changes), forces explicit `sandbox_mode` on every turn to prevent sticky `read-only` locks, feeds prompts through `stdin` to eliminate shell expansion, and auto-forks on active-writer lock conflicts without deleting `.lock` files.
-- For runner adapter details and how to wire **DeepSeek Harness** or **Grok Build**, read [references/runners.md](references/runners.md).
-- For reusable prompt skeletons across discuss / exec / rework turns, read [references/prompt-templates.md](references/prompt-templates.md).
+- **Built-in CLI safeguards**: `cml.mjs` dynamically resolves binaries (including Windows Store Appx updates), enforces explicit `sandbox_mode` (`read-only` / `workspace-write` default) and rejects conflicting `extraArgs`, pipes prompts via `stdin` (`shell: false`), preserves existing state and `--output-file` on failed runs, and auto-forks on active writer-lock conflicts without deleting `.lock` files.
+- Prompt skeletons (self-contained per turn): [references/prompt-templates.md](references/prompt-templates.md)
+- Skill triggers, conflicts, and visibility: [references/skills.md](references/skills.md)
+- Runner adapters and extension guide: [references/runners.md](references/runners.md)

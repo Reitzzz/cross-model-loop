@@ -5,11 +5,14 @@ A reusable Agent Skill and zero-dependency Node.js CLI wrapper for **cross-model
 ```text
 Primary Agent (Reviewer / Integrator)
    │
-   ├─ 1. Read-only alignment  ──► External Runner (discuss / read-only)
-   ├─ 2. Branch implementation ──► External Runner (exec / writable, local commit only)
-   ├─ 3. Independent full review & verification (Primary Agent re-runs checks)
-   ├─ 4. Bounded rework loop (blocking findings only, max 3 rounds; non-blocking items ride along)
-   └─ 5. --no-ff merge, push, close issue, update cross-session handoff state
+   ├─ 0. Preflight & baseline check (dirty tree allowed for discuss; isolated worktree if needed for exec)
+   ├─ 1. Read-only alignment         ──► External Runner (discuss / read-only)
+   ├─ 2. Branch/worktree + implement ──► External Runner (exec / workspace-write by default)
+   │     └─ Primary Agent verifies & creates atomic local commit (H1)
+   ├─ 3. Independent review & verification (Primary Agent audits BASE..H1 & runs real checks)
+   ├─ 4. Bounded rework loop (blocking findings only, max 3 rounds; incremental commits H2..Hn)
+   │     └─ Final Release Gate on final HEAD (mandatory regardless of merge authorization)
+   └─ 5. Authorized closeout (merge / push / branch cleanup / issue closure) & handoff state
 ```
 
 Designed to work with **OpenAI Codex CLI** out of the box and structured with a clean runner registry so **DeepSeek Harness**, **Grok Build**, or other CLI coding agents can plug into the same workflow without rewriting the SOP.
@@ -23,11 +26,11 @@ Running two heterogeneous coding agents together across multi-batch bugfixes cat
 | Operational trap | How `cross-model-loop` solves it |
 | --- | --- |
 | Windows Store Appx upgrades silently change `codex.exe` paths | Dynamically resolves `CODEX_BIN` -> `PATH` -> `Get-AppxPackage OpenAI.Codex` on every run |
-| Sticky `read-only` sandbox after a discussion turn breaks `exec resume` | Exposes semantic `--mode discuss` / `--mode exec` and passes explicit sandbox flags on every turn |
+| Sticky `read-only` sandbox after a discussion turn breaks `exec resume` | Exposes semantic `--mode discuss` / `--mode exec`, emits explicit `sandbox_mode` (`read-only` / `workspace-write` default) on every turn, and rejects conflicting passthrough flags |
 | Desktop app holds a writer lock (`code -32600`) on the active thread | Never deletes `.lock` files; automatically retries via `exec fork` and records the new thread ID |
-| Switching models inside one thread trashes prompt prefix caching | Tracks `(runner, model, threadId)` per repo and automatically opens a clean thread on model/runner switch |
-| Shell quoting/backticks in prompt strings create stray files in repos | Spawns binaries with `shell: false` and pipes prompts exclusively over `stdin` |
-| Multi-session handoffs lose track of batch queue and thread IDs | Stores a lightweight per-repo JSON handoff state card in OS `TEMP` (never dirties the repo) |
+| Switching models inside one thread trashes prompt prefix caching | Tracks `(runner, model, threadId)` per execution worktree, opens a clean thread on model/runner switch, and avoids polluting state on failed runs |
+| Shell quoting/backticks in prompt strings create stray files in repos | Spawns binaries with `shell: false`, pipes prompts exclusively over `stdin`, and atomically replaces `--output-file` only on success |
+| Multi-session handoffs lose track of batch queue and thread IDs | Stores a lightweight per-worktree JSON handoff state card in OS `TEMP` (never dirties the repo) |
 
 ---
 
@@ -64,7 +67,7 @@ node scripts/cml.mjs doctor --runner codex
 # 2. List locally cached model slugs & reasoning levels (read-only, never touches secrets)
 node scripts/cml.mjs models --runner codex
 
-# 3. Check or update per-repo cross-session handoff state (stored in OS TEMP)
+# 3. Check or update per-worktree cross-session handoff state (stored in OS TEMP)
 node scripts/cml.mjs state show --cwd /path/to/repo
 node scripts/cml.mjs state set --cwd /path/to/repo --batch "Batch 1" --queue "Batch 2,Batch 3"
 
@@ -78,9 +81,9 @@ node scripts/cml.mjs run \
   --prompt-file /tmp/discuss-prompt.md \
   --json
 
-# 5. Run a writable implementation or rework turn (explicitly overrides sticky read-only)
+# 5. Run a sandboxed implementation or rework turn (defaults to workspace-write)
 node scripts/cml.mjs run \
-  --cwd /path/to/repo \
+  --cwd /path/to/repo-or-worktree \
   --runner codex \
   --mode exec \
   --model <model-slug> \
@@ -92,8 +95,8 @@ node scripts/cml.mjs run \
 
 ### Session policy (`--session`)
 
-- `auto` (default): resumes the repo's saved thread when `runner` and `model` match; automatically starts a fresh thread when `runner` or `model` changes to keep prefix cache hit rates high.
-- `new`: always starts a fresh thread (use when starting an unrelated major task series).
+- `auto` (default): resumes the current execution worktree's saved thread when `runner` and `model` match; automatically starts a fresh thread when `runner` or `model` changes to keep prefix cache hit rates high.
+- `new`: always starts a fresh thread (use when switching to an isolated worktree or starting an unrelated major task series).
 - `resume`: explicitly resumes a thread (refuses cross-model resume unless `--allow-model-switch-resume` is passed).
 - `fork`: forks an existing thread into a new thread ID.
 
@@ -109,14 +112,14 @@ cross-model-loop/
 ├── package.json
 ├── references/
 │   ├── runners.md                       # Runner adapter contract & extension checklist
-│   ├── skills.md                        # Default toolchain detail & optional-skill triggers
-│   └── prompt-templates.md              # Discuss / exec / rework prompt skeletons
+│   ├── skills.md                        # Core, conditional, and task-driven skill triggers
+│   └── prompt-templates.md              # Self-contained discuss / exec / rework templates
 ├── scripts/
 │   ├── cml.mjs                          # Unified CLI entrypoint
 │   ├── lib/
 │   │   ├── exec-utils.mjs               # Safe spawn (shell: false) & JSONL parsing
 │   │   ├── registry.mjs                 # Runner registry
-│   │   └── state.mjs                    # OS-TEMP per-repo handoff state & session planner
+│   │   └── state.mjs                    # OS-TEMP per-worktree handoff state & session planner
 │   └── runners/
 │       ├── codex.mjs                    # OpenAI Codex CLI adapter (ready)
 │       ├── deepseek-harness.mjs         # DeepSeek Harness adapter (planned stub)
@@ -131,7 +134,11 @@ cross-model-loop/
 
 ## Skills It Builds On
 
-Every batch names three skills: `code-review-and-quality` for the self-review and the second review, `github-push` for atomic local commits and the final merge, and `write-notes-like-deepseek` for decision notes. The behavior is mandatory and the skill is the default implementation, so a missing one is replaced by doing the same by hand. Other skills are attached per batch; the candidates and their triggers are in [`references/skills.md`](references/skills.md).
+`cross-model-loop` delegates engineering mechanics to dedicated skills rather than duplicating their rules:
+
+- **Core**: `code-review-and-quality` (self-review and independent review) and `github-push` (atomic commit creation and authorized merge/push).
+- **Conditional**: `write-notes-like-deepseek` (attached when the host repo maintains decision notes or the batch introduces a non-trivial design/behavior change).
+- **Task-driven**: optional skills such as `diagnosing-bugs`, `api-and-interface-design`, and `documentation-and-adrs` listed in [`references/skills.md`](references/skills.md).
 
 ## Extending to DeepSeek Harness / Grok Build
 
@@ -146,6 +153,7 @@ Follow the adapter contract and checklist in [`references/runners.md`](reference
 ## Security & Privacy Guarantees
 
 - Never reads or prints runner authentication files (e.g. `~/.codex/auth.json`, `.sandbox-secrets`).
-- Never writes state files inside target repositories (state lives in OS `TEMP`, keyed by SHA-256 of the normalized repo path).
+- Never writes state files inside target repositories (state lives in OS `TEMP`, keyed by SHA-256 of the normalized worktree root path).
+- Defaults `--mode exec` to `workspace-write` (keeping `.git` metadata read-only in Codex CLI) and rejects conflicting sandbox/approval flags in passthrough `extraArgs`; elevated `--sandbox danger-full-access` requires explicit selection and never auto-escalates.
 - Never uses `shell: true` when passing prompts to external CLIs.
-- Never merges, pushes, or deploys from inside the external runner; integration remains an explicit primary-agent gate.
+- Keeps Git write operations, merges, pushes, and deployments under primary-agent control and explicit user authorization.

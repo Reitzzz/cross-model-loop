@@ -1,5 +1,7 @@
 # Prompt Templates
 
+`cml.mjs` passes the rendered prompt directly to the external runner without injecting `SKILL.md`. Keep every rendered prompt **self-contained** for that turn's directory, branch/SHA, scope, skills, verification expectations, hard boundaries, and non-interactive question handling.
+
 Write the rendered prompt to an OS temp file and pass it via `--prompt-file <path>` (or pipe via `stdin`) to `scripts/cml.mjs run`.
 
 ---
@@ -7,73 +9,90 @@ Write the rendered prompt to an OS temp file and pass it via `--prompt-file <pat
 ## 1. Read-Only Alignment (`--mode discuss`)
 
 ```markdown
-Read-only alignment turn (do NOT edit files, create branches, or commit).
+Read-only alignment turn (do NOT edit files, create/switch branches, commit, merge, push, or touch credentials).
 
 Target batch: <BATCH_ID / ISSUE NUMBERS>
-Base commit: <BASE_BRANCH>@<SHORT_SHA>
+Working directory: <REPO_PATH>
+Base branch & commit: <BASE_BRANCH>@<SHORT_SHA>
+Workspace baseline notes: <clean | existing user changes to leave untouched: ...>
 
 Context & candidate scope:
-- <Item 1: problem statement, relevant file:line, suspected root cause>
+- <Item 1: problem statement, relevant file:line, logs/contract evidence>
 - <Item 2: ...>
 
 Please inspect the relevant code and respond concisely on:
-1. Whether each item is genuinely reproducible on the user side, or if any part is over-defensive / speculative and should be dropped.
-2. Exact files, interfaces, and edge cases to change (and what must stay untouched).
-3. Required tests (unit / integration / browser / DB) and any real-device verification boundaries that cannot be automated locally.
-4. Any product or compatibility ambiguity that needs a user decision before coding.
+1. Evidence check per item: confirm whether each item is backed by runtime results, logs, static code paths, or contract invariants. Flag purely speculative items (no trigger path or contract basis) to drop; for real defects that are hard to reproduce locally (races, device-only paths), propose the fix plus deterministic proxy tests and manual verification boundaries.
+2. Behavioral boundaries, expected implementation scope, key files/interfaces, edge cases, and non-goals.
+3. Required verification (unit / integration / build / browser / DB) and any checks likely blocked inside a `workspace-write` sandbox.
+4. Triggered skills recommended for implementation, plus any genuine product or compatibility ambiguity that needs a decision before coding.
 ```
 
 ---
 
-## 2. Branch Implementation (`--mode exec`)
+## 2. Sandboxed Implementation (`--mode exec`, Initial Turn)
 
 ```markdown
 Implementation turn for <BATCH_ID> based on the aligned plan.
 
-Branch & Git rules:
-- Start from latest `<BASE_BRANCH>` (`<SHORT_SHA>`) on a new branch `<FEATURE_BRANCH>`.
-- Split the work into clean **atomic local commits** ordered by dependency (separate unrelated bug fixes, feature layers, and closing contract/decision docs), verifying each commit's staged scope before committing.
-- Do NOT merge into `<BASE_BRANCH>`, do NOT push, do NOT close issues, and do NOT touch deployment/server configs or `.env`.
+Execution context:
+- Working directory: <EXEC_DIR> (clean directory prepared by primary agent)
+- Target branch & base SHA: `<FEATURE_BRANCH>`@`<BASE_SHA>` (already checked out — do NOT create or switch branches)
+- Sandbox mode: `workspace-write` (`.git` metadata is read-only; do NOT run `git commit`, `git checkout`, `git merge`, `git push`, `git stash`, or `git reset`)
 
-Skills for this turn (use each by name; when one is not installed, produce the same behavior by hand):
-- `code-review-and-quality`: self-review the change on its five axes before committing.
-- `write-notes-like-deepseek`: run its write-or-not judgment; write a decision note only when it calls for one.
-- `github-push`: read Sections 2, 4, and 5 before staging to plan and verify atomic local commits (commit scope only; never push or merge).
-- <OPTIONAL_SKILL>: <what to use it for> (delete this line when none).
+Hard boundaries:
+- Keep changes within the agreed scope; small adjustments to tightly coupled callers/types/tests are fine if explicitly listed in your report. Stop and report if the fix requires expanding scope.
+- Do NOT merge, push, close issues, touch deployment/server configs, or read/modify `.env` or credential files.
+- Do NOT touch unrelated pre-existing user changes (if running in-place on a documented baseline).
 
-No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
+Skills for this turn (apply each explicitly; omit unused optional lines):
+- `code-review-and-quality`: self-review your changes before finishing.
+- <CONDITIONAL/OPTIONAL_SKILL>: <exact purpose for this turn>
 
-Agreed scope:
+Non-interactive rule:
+- No user is present in this turn. If a skill or ambiguity requires a decision, pause any step that depends on it and list the question with concrete evidence in your reply for the primary agent to resolve.
+
+Agreed scope & acceptance criteria:
 - <Final aligned bullet 1>
 - <Final aligned bullet 2>
+- Non-goals: <Explicitly out-of-scope items>
 
-Verification & self-review requirements:
-- Add fail-first regression tests before/alongside the fix and confirm they cover the real path.
-- Run the repo's required checks (tests, lint, typecheck, i18n/docs/secrets, build) and report exact pass/fail counts.
-- Perform a full self-review across correctness, edge cases, security/permissions, regressions, and docs before committing.
-- Summarize: commit SHA(s) with each commit's purpose, changed files, exact verification commands/results, and any remaining manual/device-only checks.
+Verification & report requirements:
+- Add fail-first regression tests covering the real code path where applicable.
+- Run all applicable checks available inside the sandbox and report exact commands and pass/fail counts; explicitly list any checks blocked by sandbox restrictions (e.g. network, external cache, real browser) for the primary agent to run.
+- Summarize: changed files (noting any reasonable adjacent adjustments), proposed atomic commit grouping (by business purpose and dependency order) for the primary agent to commit, self-review outcome, verification results, and any open questions or remaining manual verification boundaries.
 ```
+
+*(If a turn is explicitly authorized for runner-owned local commits under `--sandbox danger-full-access`, replace the `.git` read-only bullet with explicit local-commit instructions using `github-push`, while keeping all no-merge/no-push/no-issue-closure/no-deploy/no-credentials boundaries intact.)*
 
 ---
 
-## 3. Rework Turn (`--mode exec`, Round N of 3)
+## 3. Rework Turn (`--mode exec`, Round N of MAX)
 
 ```markdown
-Second-pass independent review findings for <BATCH_ID> (Rework Round <N>/<MAX>).
+Independent review rework for <BATCH_ID> (Rework Round <N>/<MAX>).
 
-Current branch: `<FEATURE_BRANCH>`@`<HEAD_SHA>`
-Keep changes scoped to this batch.
+Execution context:
+- Working directory: <EXEC_DIR>
+- Current branch & reviewed HEAD: `<FEATURE_BRANCH>`@`<LAST_REVIEWED_SHA>` (stay on this branch — do NOT create or switch branches)
+- Sandbox mode: `workspace-write` (do NOT run `git commit`, `git checkout`, `git merge`, `git push`, `git stash`, or `git reset`)
 
-Skills for this turn: self-review the fixes with `code-review-and-quality`, bring the batch's decision note up to date when `write-notes-like-deepseek` calls for it, and make atomic local commits with `github-push` (read Sections 2 and 4; commit scope only, separating unrelated fixes rather than bundling them into one commit). <OPTIONAL_SKILL>: <what to use it for>. No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
+Hard boundaries:
+- Keep edits tightly scoped to the listed findings for this batch.
+- Do NOT merge, push, close issues, touch deployment/server configs, or read/modify `.env` or credential files.
+- No user is present in this turn: if a finding or skill raises an open question, pause the dependent step and report the question with exact evidence for the primary agent to rule on.
 
-Blocking — fix every item, with regression tests where applicable:
+Skills for this turn:
+- `code-review-and-quality`: self-review the fixes.
+- <CONDITIONAL/OPTIONAL_SKILL>: <only if triggered by these fixes>
+
+Blocking — address every item (with regression tests where applicable):
 1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
 
-Non-blocking — this round is already open, so change these only when the fix is cheap and clearly correct; otherwise skip the item with a one-line reason:
+Non-blocking — included only because this rework round is already open; fix only when in-scope, cheap, and clearly correct, otherwise skip with a one-line reason:
 2. [Optional|Nit|FYI] `<file>:<line>` — <Observation>. Suggested change (may be none): <Suggestion>.
 
-After fixing:
-- Re-run all affected tests and repo gates; report exact results.
-- Commit locally on `<FEATURE_BRANCH>` (do NOT merge or push).
-- If you believe a blocking item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the reviewer to rule on.
+Verification & report requirements:
+- If you believe a blocking item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the primary agent to rule on.
+- Re-run tests and checks covering the fixed paths and affected callers (flag any sandbox-blocked checks for the primary agent).
+- Summarize: per-item resolution (fixed / disputed / skipped + reason), changed files, proposed atomic commit grouping for the primary agent, and exact verification commands/results.
 ```

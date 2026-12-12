@@ -1,37 +1,38 @@
 # Skills Reference
 
-How `cross-model-loop` uses other skills. The rules are in `SKILL.md` under **Skills**; this file carries the detail behind them.
+Skill selection, conflict notes, and visibility conventions for `cross-model-loop`. Workflow rules live in `SKILL.md`; this file only covers **which** skills to attach and **who** can see them.
 
-## 1. Default toolchain
+## 1. Core vs. Conditional Skills
 
-Behavior is mandatory on every batch, with the skill as the default implementation: when one is not installed, produce the same behavior by hand.
-
-| Skill | Who | Step | Behavior it produces | Watch out for |
+| Skill | Role | Who | Trigger / Scope | Watch out for |
 | --- | --- | --- | --- | --- |
-| `code-review-and-quality` | Both sides | Runner: 2, 4. Primary agent: 3. | A five-axis review: correctness, readability, architecture, security, performance. | Only its Critical and unprefixed Required findings must be fixed, which matches the two-tier gate. It asks before deleting dead code. |
-| `github-push` | Both sides | Runner: 2, 4. Primary agent: 3, 5. | Atomic local commits split by independent purpose and dependency order (separating unrelated fixes and closing docs), each verified at its staged state and formatted under repo conventions. | Require reading Sections 2, 4, and 5 before staging—runners that skim only message formatting dump a whole batch into one commit. Scope the runner to local commits (no push or merge). |
-| `write-notes-like-deepseek` | Runner | 2, 4 | Its write-or-not judgment on every batch: a non-trivial change gets a decision note, a mechanical one does not. | It asks when the repository has no `docs/` directory. |
+| `code-review-and-quality` | Core | Both sides | Runner self-review (Steps 2, 4); primary agent independent review (Step 3). | Only `Critical` and `Required` findings block progress. If the runner surfaces a cleanup/dead-code question, primary agent decides or escalates per `SKILL.md`. |
+| `github-push` | Core (Git phases) | Primary agent by default (Runner only if explicitly authorized for local commits) | Atomic local commit planning/creation and any authorized merge or push. | Delegate batch splitting and single-batch fast-path decisions to `github-push` itself; do not hardcode its section numbers or invent stricter split rules. |
+| `write-notes-like-deepseek` | Conditional | Runner or Primary agent | Attach when the host repo already maintains a decision-note tree, or when the batch makes a non-trivial change (observable behavior, architecture, cross-file contract, tooling/process, testing strategy, on-disk/wire/config format) that warrants a decision record. | Follow host repo ADR/decision-doc conventions first. Skip for purely mechanical or local edits. If `docs/` does not exist, runner pauses note creation and reports the question to the primary agent. |
 
-## 2. Optional skills
+If a core skill is not installed in the current environment, keep its engineering outcome (structured self-review, clean atomic commits) without trying to re-specify the missing skill's full manual.
 
-Attach one when the batch hits its trigger, then name it in that batch's prompt. Skip any listed skill that is not installed.
+## 2. Task-Driven Optional Skills
 
-| Skill | Visible to | Attach when |
+Attach only when the batch hits the trigger, and name the skill explicitly in that turn's prompt. Skip any skill that is not installed.
+
+| Skill | Visibility (typical setup) | Attach when |
 | --- | --- | --- |
-| `diagnosing-bugs` | Both sides | The cause of a bug is unknown, a performance regression needs a baseline and bisection, or a fix did not hold. It builds a red-capable reproduction before any hypothesis, so a batch that starts from a known cause does not need it. |
-| `api-and-interface-design` | Both sides | The batch adds or changes an API, a module boundary, or a cross-file contract. |
-| `research` | Both sides | The plan depends on external facts such as third-party docs or error-code semantics. It writes a findings file into the repository. |
-| `browser-harness` | Both sides | The batch changes a page or an interaction and needs a real browser to verify it. |
-| `ui-ux-pro-max` or `frontend-design` | Both sides | A UI batch. They overlap, so pick one per project. |
-| `writing-for-agents` | Both sides | The batch edits a skill or an `AGENTS.md` / `CLAUDE.md`. |
-| `documentation-and-adrs` | Both sides | The batch adds or changes a public interface or user-visible behavior and the API docs, README, or changelog must follow; or the primary agent needs to tell which manuals are older than the code they describe. |
-| `web-gui-tester` | Primary agent only | The Step 3 re-verification calls for a black-box walkthrough of the interface. |
-| `visualize` | Primary agent only | A UI batch where the user should see a preview before the code changes. |
-| `android-dev` / `ios-dev` | Primary agent only | A mobile app batch that needs an emulator run. |
+| `diagnosing-bugs` | Both sides | Root cause is unknown, a performance regression needs a baseline and bisection, or a previous fix failed. |
+| `api-and-interface-design` | Both sides | The batch introduces or changes an API, module boundary, or cross-file contract. |
+| `documentation-and-adrs` | Both sides | Public interfaces or user-visible behavior changed and README, API reference, or changelog must stay in sync, or stale manuals need detection. |
+| `research` | Both sides | Implementation depends on external facts (third-party docs, protocol specs, error-code semantics). |
+| `browser-harness` | Both sides | Page/UI behavior needs real-browser verification (if sandbox restricts browser/network in the runner, primary agent runs this verification in Step 3). |
+| `ui-ux-pro-max` / `frontend-design` | Both sides | A UI design/implementation batch (they overlap; pick one per project). |
+| `writing-for-agents` | Both sides | Editing a skill, `AGENTS.md`, or `CLAUDE.md`. |
+| `web-gui-tester` | Primary agent only | Step 3 re-verification needs an interactive black-box GUI walkthrough. |
+| `visualize` | Primary agent only | User should review an interactive preview before code changes. |
+| `android-dev` / `ios-dev` | Primary agent only | Mobile app batch requiring an emulator run. |
 
-`documentation-and-adrs` here means the copy with its decision-record section removed. The upstream copy also writes ADRs into `docs/decisions/` and overlaps `write-notes-like-deepseek`.
+**Overlap note**: If the installed `documentation-and-adrs` copy also includes ADR creation under `docs/decisions/`, avoid running both it and `write-notes-like-deepseek` for decision records in the same batch; let the host repo's convention choose one.
 
-## 3. Who sees which skill
+## 3. Visibility Convention Across Agents
 
-- The runner discovers skills only from the shared directory `~/.agents/skills`; Codex CLI lists it as skill root `r0`. Skills under `~/.zcode/skills` and ZCode plugins are invisible to it, so the primary agent applies those in its own step.
-- `skeptical-code-review` starts only when the user types `/skeptical-code-review`, so it is never attached from here.
+- In this collaboration setup, shared skills installed under `~/.agents/skills` are visible to both the primary agent and Codex CLI. Skills installed only in primary-agent-specific locations (e.g. `~/.zcode/skills` or ZCode plugins) are applied by the primary agent in its own step.
+- Codex CLI itself can also discover repo-level, user-level, and system-level skills depending on local configuration; treat the table above as a practical visibility guide and name every required skill explicitly in the turn prompt rather than relying on implicit discovery.
+- `skeptical-code-review` is only triggered manually by the user (`/skeptical-code-review`) and must never be attached automatically by `cross-model-loop`.
