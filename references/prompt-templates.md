@@ -35,6 +35,14 @@ Branch & Git rules:
 - Produce clean local commit(s) following repository commit conventions.
 - Do NOT merge into `<BASE_BRANCH>`, do NOT push, do NOT close issues, and do NOT touch deployment/server configs or `.env`.
 
+Skills for this turn (use each by name; when one is not installed, produce the same behavior by hand):
+- `code-review-and-quality`: self-review the change on its five axes before committing.
+- `write-notes-like-deepseek`: run its write-or-not judgment; write a decision note only when it calls for one.
+- `github-push`: for the local commits, commit scope only.
+- <OPTIONAL_SKILL>: <what to use it for> (delete this line when none).
+
+No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
+
 Agreed scope:
 - <Final aligned bullet 1>
 - <Final aligned bullet 2>
@@ -55,6 +63,8 @@ Second-pass independent review findings for <BATCH_ID> (Rework Round <N>/<MAX>).
 
 Current branch: `<FEATURE_BRANCH>`@`<HEAD_SHA>`
 Keep changes scoped to this batch.
+
+Skills for this turn: self-review the fixes with `code-review-and-quality`, bring the batch's decision note up to date when `write-notes-like-deepseek` calls for it, and commit with `github-push` (commit scope only). <OPTIONAL_SKILL>: <what to use it for>. No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
 
 Blocking — fix every item, with regression tests where applicable:
 1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.

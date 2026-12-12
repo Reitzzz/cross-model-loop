@@ -11,6 +11,21 @@ Host repo `AGENTS.md` / `CLAUDE.md` and direct user instructions override defaul
 
 All wrapper commands run via Node from this skill's directory (`<SKILL_DIR>/scripts/cml.mjs`). Never assemble raw shell strings for prompts—write prompts to a temp file or pipe via stdin through `cml.mjs`.
 
+## Skills
+
+Three skills form the default toolchain. Their behavior is mandatory on every batch; the skill itself is the default implementation, so produce the same behavior by hand when one is not installed.
+
+| Skill | Who | Where |
+| --- | --- | --- |
+| `code-review-and-quality` | Both sides | Runner self-review in Steps 2 and 4; primary agent's second review in Step 3 |
+| `github-push` | Both sides | Runner's local commits in Steps 2 and 4; primary agent's merge and push in Step 5 |
+| `write-notes-like-deepseek` | Runner | Decision-note judgment in Steps 2 and 4 |
+
+- **Name them in every exec prompt.** A skill the prompt leaves unnamed is used only if the runner happens to trigger it on its own.
+- **No user sits in a runner turn.** These skills pause to ask the user, for example whether to create `docs/decisions/` or whether to delete dead code. Tell the runner to put each question in its reply, and relay it to the user yourself.
+
+Every other skill is optional: attach it when the batch hits its trigger, and name it in that batch's prompt. [references/skills.md](references/skills.md) lists the candidates with a trigger for each; read it when writing an exec prompt and before the Step 3 review, and skip any listed skill that is not installed. The runner sees only the shared skills directory (`~/.agents/skills`), so a skill installed only for the primary agent is applied by the primary agent in its own step.
+
 ## 0. Preflight & Handoff Recovery
 
 Run before starting or resuming a batch:
@@ -63,8 +78,9 @@ node <SKILL_DIR>/scripts/cml.mjs run \
 
 Non-negotiable runner boundaries (include in every exec prompt):
 - Create a fresh feature branch from latest target base (e.g. `main`).
-- Follow fail-first regression testing, repo conventions, i18n/docs/secret checks, and self-review.
-- Produce clean **local commits only**. The external runner must never `git merge` into the main branch, `git push`, close issues, or touch production deployments.
+- Follow fail-first regression testing and the repo conventions for i18n, docs, and secret checks.
+- Self-review with `code-review-and-quality` and pass the `write-notes-like-deepseek` write-or-not judgment.
+- Produce clean **local commits only**, made with `github-push`. The external runner must never `git merge` into the main branch, `git push`, close issues, or touch production deployments.
 
 Completion criterion: runner exits 0, working tree is clean on the feature branch, and local commits cover the agreed scope.
 
@@ -72,7 +88,7 @@ Completion criterion: runner exits 0, working tree is clean on the feature branc
 
 Treat every claim in the external runner's report as **unverified** until you observe it yourself.
 
-1. Inspect the full diff (`git diff <BASE>..HEAD`) and read surrounding callers/tests—not just changed hunks.
+1. Inspect the full diff (`git diff <BASE>..HEAD`) and read surrounding callers/tests—not just changed hunks. Run the five-axis review from `code-review-and-quality` on it.
 2. Independently run the repo's real test suites, linters, typechecks, doc/i18n/secret checks, and build (plus real-browser/DB checks when behavior touches UI or migrations).
 3. If an unrelated test flakes under parallel load, re-run it isolated (or against base commit) to prove whether it is pre-existing rather than hand-waving it away.
 4. Classify every concrete finding with file/line evidence into the two tiers that decide whether it blocks the merge:
@@ -101,7 +117,7 @@ Completion criterion: zero open blocking findings, or a user decision recorded a
 
 Only after Step 3 + Step 4 reach zero open blocking findings, and within explicit user authorization:
 
-1. Merge the feature branch into the base branch with `--no-ff` (preserving batch history).
+1. Merge the feature branch into the base branch with `--no-ff` (preserving batch history), using `github-push` for the merge and push.
 2. Push to the authorized remote and close matching issues if authorized.
 3. Delete the merged local feature branch and verify `git status` is clean.
 4. **Never touch production deployment, server configs, or `.env`/credentials** unless separately and explicitly authorized.

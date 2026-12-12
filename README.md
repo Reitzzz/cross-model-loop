@@ -109,6 +109,7 @@ cross-model-loop/
 ├── package.json
 ├── references/
 │   ├── runners.md                       # Runner adapter contract & extension checklist
+│   ├── skills.md                        # Default toolchain detail & optional-skill triggers
 │   └── prompt-templates.md              # Discuss / exec / rework prompt skeletons
 ├── scripts/
 │   ├── cml.mjs                          # Unified CLI entrypoint
@@ -127,6 +128,10 @@ cross-model-loop/
 ```
 
 ---
+
+## Skills It Builds On
+
+Every batch names three skills: `code-review-and-quality` for the self-review and the second review, `github-push` for commits and the final merge, and `write-notes-like-deepseek` for decision notes. The behavior is mandatory and the skill is the default implementation, so a missing one is replaced by doing the same by hand. Other skills are attached per batch; the candidates and their triggers are in [`references/skills.md`](references/skills.md).
 
 ## Extending to DeepSeek Harness / Grok Build
 
