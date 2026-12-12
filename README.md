@@ -100,6 +100,14 @@ node scripts/cml.mjs run \
 - `resume`: explicitly resumes a thread (refuses cross-model resume unless `--allow-model-switch-resume` is passed).
 - `fork`: forks an existing thread into a new thread ID.
 
+### Windows sandbox setup prompts
+
+Run `node scripts/cml.mjs doctor --runner codex --json` from the skill directory in the same shell used to launch cml. Compare `binary`, `source`, and `version` with the runtime you expect: `CODEX_BIN` takes precedence over `PATH`, then the desktop Appx binary. Doctor checks discovery and the CLI version only; it does not start the sandbox, so a successful doctor is not proof that sandbox setup works.
+
+Legacy Windows setup can ask for administrator consent independently of Codex's command approval policy. If setup repeats, check whether the desktop and CLI are alternating runtimes, then consult the [Windows sandbox guide and MXC compatibility check](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility). cml reports recognized setup failures without attempting setup again or falling back to broader permissions. The normal writer-lock retry remains separate.
+
+Setup failure output identifies the matched error source and reason without starting a second process to probe the version. If you need the matched structured event's error text for local troubleshooting, add `--raw-setup-diagnostic` to the failing `run` command. It includes a bounded excerpt that can contain private information; inspect it before sharing. Stderr output is unchanged.
+
 ---
 
 ## Repository Layout

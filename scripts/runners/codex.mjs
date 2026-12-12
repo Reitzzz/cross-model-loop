@@ -9,6 +9,40 @@ const WRITE_LOCK_PATTERNS = [
   /\bcode\s*-32600\b/i,
 ];
 
+const WINDOWS_SETUP_PATTERNS = [
+  ['setup_required', /\bsandbox setup required\s*:/i],
+  ['helper_incomplete', /\borchestrator_helper_incomplete\b/i],
+  ['helper_launch_failed', /\borchestrator_helper_launch_failed\b/i],
+  ['helper_launch_canceled', /\borchestrator_helper_launch_canceled\b/i],
+  ['helper_failed', /\bwindows sandbox\s*:\s*helper_failed\b/i],
+  ['elevation_required', /codex-windows-sandbox-setup[^\r\n]*(?:error 740|elevation required)/i],
+];
+
+function classifyWindowsSetupFailure(stderr, events) {
+  const diagnostics = [
+    { source: 'stderr', message: stderr },
+    ...events.flatMap((event) => {
+      if (event?.type === 'error') return [{ source: 'error', message: event.message }];
+      if (event?.type === 'turn.failed') return [{ source: 'turn.failed', message: event.error?.message }];
+      return [];
+    }),
+  ].filter(({ message }) => typeof message === 'string');
+  for (const [reason, pattern] of WINDOWS_SETUP_PATTERNS) {
+    const match = diagnostics.find(({ message }) => pattern.test(message));
+    if (match) return { reason, ...match };
+  }
+  return null;
+}
+
+async function readCodexVersion(binary, env) {
+  try {
+    const result = await spawnCollect(binary, ['--version'], { env, timeoutMs: 10000 });
+    return result.exitCode === 0 ? result.stdout.trim() || result.stderr.trim() || null : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getCodexHome(env = process.env) {
   if (env.CODEX_HOME) return path.resolve(env.CODEX_HOME);
   return path.join(os.homedir(), '.codex');
@@ -281,6 +315,8 @@ export const codexRunner = {
         binary: null,
         source: null,
         version: null,
+        cliCheck: 'not_found',
+        sandboxCheck: 'not_checked',
         modelsCache: {
           exists: cache.exists,
           path: cache.cachePath,
@@ -291,18 +327,7 @@ export const codexRunner = {
       };
     }
 
-    let version = null;
-    try {
-      const verRes = await spawnCollect(resolved.path, ['--version'], {
-        env,
-        timeoutMs: 10000,
-      });
-      if (verRes.exitCode === 0) {
-        version = verRes.stdout.trim() || verRes.stderr.trim() || null;
-      }
-    } catch {
-      version = null;
-    }
+    const version = await readCodexVersion(resolved.path, env);
 
     return {
       ok: true,
@@ -310,6 +335,8 @@ export const codexRunner = {
       binary: resolved.path,
       source: resolved.source,
       version,
+      cliCheck: version ? 'version_ok' : 'version_unavailable',
+      sandboxCheck: 'not_checked',
       modelsCache: {
         exists: cache.exists,
         path: cache.cachePath,
@@ -344,6 +371,7 @@ export const codexRunner = {
       autoFork = true,
       skipModelCheck = false,
       skipGitRepoCheck = false,
+      rawSetupDiagnostic = false,
       outputFile = null,
       timeoutMs = 0,
       extraArgs = [],
@@ -404,7 +432,10 @@ export const codexRunner = {
       if (!lastMessage) {
         lastMessage = extractLastMessageFromEvents(events).trim();
       }
-      return { proc, events, discoveredThreadId, lastMessage, args };
+      const setupFailure = proc.exitCode !== 0
+        ? classifyWindowsSetupFailure(proc.stderr, events)
+        : null;
+      return { proc, discoveredThreadId, lastMessage, setupFailure };
     };
 
     try {
@@ -416,6 +447,7 @@ export const codexRunner = {
         attempt.proc.exitCode !== 0 &&
         action === 'resume' &&
         autoFork &&
+        !attempt.setupFailure &&
         isWriteLockConflict(`${attempt.proc.stderr}\n${attempt.proc.stdout}`)
       ) {
         forkedFrom = threadId;
@@ -454,6 +486,17 @@ export const codexRunner = {
         runner: 'codex',
         binary: resolved.path,
         binarySource: resolved.source,
+        ...(attempt.setupFailure ? {
+          diagnostic: {
+            kind: 'windows_sandbox_setup',
+            reason: attempt.setupFailure.reason,
+            source: attempt.setupFailure.source,
+            ...(rawSetupDiagnostic === true && attempt.setupFailure.source !== 'stderr' ? {
+              rawMessage: attempt.setupFailure.message.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').trim().slice(0, 800),
+            } : {}),
+            message: 'Codex reported a Windows sandbox setup error. Run cml doctor separately to check the CLI version. cml did not retry setup or change permissions.',
+          },
+        } : {}),
         mode,
         action: effectiveAction,
         forkedFrom,

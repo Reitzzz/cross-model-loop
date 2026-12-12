@@ -45,6 +45,7 @@ Run options:
   --skip-model-check            Skip local model-cache validation
   --skip-git-repo-check         Allow running outside a Git repository
   --no-state-update             Do not update the repo handoff state file
+  --raw-setup-diagnostic        Include setup error detail from a structured event; may be sensitive
   --json                        Emit machine-readable JSON output
 
 State set fields:
@@ -88,6 +89,7 @@ function parseArgv(argv) {
         'skip-model-check',
         'skip-git-repo-check',
         'no-state-update',
+        'raw-setup-diagnostic',
       ]);
       if (booleanFlags.has(key)) {
         flags[key] = true;
@@ -148,6 +150,8 @@ async function handleDoctor(flags) {
       `binary: ${r.binary || '(not found)'}${r.source ? ` [${r.source}]` : ''}`,
     ];
     if (r.version) lines.push(`version: ${r.version}`);
+    if (r.cliCheck) lines.push(`CLI check: ${r.cliCheck}`);
+    if (r.sandboxCheck) lines.push(`sandbox: ${r.sandboxCheck === 'not_checked' ? 'not checked (doctor does not start the sandbox)' : r.sandboxCheck}`);
     if (r.modelsCache) {
       lines.push(
         `modelsCache: ${r.modelsCache.exists ? `${r.modelsCache.count} models` : 'missing'} (${r.modelsCache.path})`,
@@ -281,6 +285,7 @@ async function handleRun(flags, extraArgs) {
     autoFork: !flags['no-auto-fork'],
     skipModelCheck: Boolean(flags['skip-model-check']),
     skipGitRepoCheck: Boolean(flags['skip-git-repo-check']),
+    rawSetupDiagnostic: flags['raw-setup-diagnostic'] === true,
     outputFile: flags['output-file'] ? path.resolve(flags['output-file']) : null,
     timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 0,
     extraArgs,
@@ -324,7 +329,14 @@ async function handleRun(flags, extraArgs) {
       `[cml] plan=${p.planReason}`,
       `[cml] state=${p.statePath}`,
     ].join('\n');
-    const body = p.lastMessage || p.stderr || '(no output)';
+    const body = p.diagnostic?.kind === 'windows_sandbox_setup'
+      ? [
+          p.diagnostic.message,
+          `[cml] binary=${p.binary} [${p.binarySource}] reason=${p.diagnostic.reason} source=${p.diagnostic.source}`,
+          p.diagnostic.rawMessage,
+          p.stderr,
+        ].filter(Boolean).join('\n')
+      : p.lastMessage || p.stderr || '(no output)';
     return `${meta}\n\n${body}`;
   });
 
