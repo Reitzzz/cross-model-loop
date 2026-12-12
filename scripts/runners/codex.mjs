@@ -317,17 +317,14 @@ export const codexRunner = {
       );
     }
 
-    const managedOutput = !outputFile;
-    const effectiveOutputFile =
-      outputFile ||
-      path.join(
-        os.tmpdir(),
-        `cml-codex-out-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.txt`,
-      );
+    const tempOutputFile = path.join(
+      os.tmpdir(),
+      `cml-codex-out-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.txt`,
+    );
 
     const invokeOnce = async (effectiveAction, targetThreadId) => {
-      if (fs.existsSync(effectiveOutputFile)) {
-        fs.unlinkSync(effectiveOutputFile);
+      if (fs.existsSync(tempOutputFile)) {
+        fs.unlinkSync(tempOutputFile);
       }
       const args = buildCodexArgs({
         action: effectiveAction,
@@ -336,7 +333,7 @@ export const codexRunner = {
         threadId: targetThreadId,
         model,
         reasoningEffort,
-        outputFile: effectiveOutputFile,
+        outputFile: tempOutputFile,
         cwd,
         skipGitRepoCheck,
         extraArgs,
@@ -353,8 +350,8 @@ export const codexRunner = {
         effectiveAction === 'resume' ? targetThreadId : null,
       );
       let lastMessage = '';
-      if (fs.existsSync(effectiveOutputFile)) {
-        lastMessage = fs.readFileSync(effectiveOutputFile, 'utf8').trim();
+      if (fs.existsSync(tempOutputFile)) {
+        lastMessage = fs.readFileSync(tempOutputFile, 'utf8').trim();
       }
       if (!lastMessage) {
         lastMessage = extractLastMessageFromEvents(events).trim();
@@ -379,6 +376,31 @@ export const codexRunner = {
       }
 
       const ok = attempt.proc.exitCode === 0 && !attempt.proc.timedOut;
+      let persistedOutputFile = null;
+      if (ok && outputFile) {
+        const outputContent = fs.existsSync(tempOutputFile)
+          ? fs.readFileSync(tempOutputFile, 'utf8')
+          : attempt.lastMessage;
+        if (outputContent) {
+          fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+          const stagedOutputFile = `${outputFile}.${process.pid}.${Date.now()}.tmp`;
+          try {
+            fs.writeFileSync(stagedOutputFile, outputContent, 'utf8');
+            fs.renameSync(stagedOutputFile, outputFile);
+            persistedOutputFile = outputFile;
+          } catch (err) {
+            if (fs.existsSync(stagedOutputFile)) {
+              try {
+                fs.unlinkSync(stagedOutputFile);
+              } catch {
+                // Best-effort temp cleanup.
+              }
+            }
+            throw err;
+          }
+        }
+      }
+
       return {
         ok,
         runner: 'codex',
@@ -394,12 +416,12 @@ export const codexRunner = {
         timedOut: attempt.proc.timedOut,
         lastMessage: attempt.lastMessage,
         stderr: attempt.proc.stderr.trim(),
-        outputFile: managedOutput ? null : effectiveOutputFile,
+        outputFile: persistedOutputFile,
       };
     } finally {
-      if (managedOutput && fs.existsSync(effectiveOutputFile)) {
+      if (fs.existsSync(tempOutputFile)) {
         try {
-          fs.unlinkSync(effectiveOutputFile);
+          fs.unlinkSync(tempOutputFile);
         } catch {
           // Best-effort temp cleanup.
         }

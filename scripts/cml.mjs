@@ -287,7 +287,7 @@ async function handleRun(flags, extraArgs) {
   });
 
   let nextStatePath = statePath;
-  if (!flags['no-state-update']) {
+  if (!flags['no-state-update'] && result.ok) {
     const patch = {
       runner: runnerId,
       model: model || state.model,
@@ -297,6 +297,8 @@ async function handleRun(flags, extraArgs) {
     };
     if (result.threadId) {
       patch.threadId = result.threadId;
+    } else if (plan.action === 'new') {
+      patch.threadId = null;
     }
     if (flags.batch !== undefined) patch.batch = flags.batch;
     if (flags.branch !== undefined) patch.branch = flags.branch;

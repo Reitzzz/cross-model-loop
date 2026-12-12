@@ -228,3 +228,63 @@ process.exit(2);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('codexRunner.run: preserves existing outputFile on failure and replaces it atomically on success', async () => {
+  const tmp = makeTempDir('cml-codex-output-');
+  const repoDir = path.join(tmp, 'repo');
+  const outFile = path.join(tmp, 'existing-output.txt');
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.writeFileSync(outFile, 'previous-result', 'utf8');
+
+  const fakeBin = createFakeCodexBinary(
+    tmp,
+    `
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+const stdin = fs.readFileSync(0, 'utf8');
+const outIdx = args.indexOf('-o');
+const outPath = outIdx !== -1 ? args[outIdx + 1] : null;
+if (stdin.includes('FAIL')) {
+  console.error('simulated failure');
+  process.exit(1);
+}
+console.log(JSON.stringify({ type: 'thread.started', thread_id: 'thr-ok-1' }));
+if (outPath) {
+  fs.writeFileSync(outPath, 'fresh-result', 'utf8');
+}
+process.exit(0);
+`,
+  );
+
+  try {
+    const failed = await codexRunner.run({
+      cwd: repoDir,
+      prompt: 'FAIL this run',
+      mode: 'discuss',
+      action: 'new',
+      skipModelCheck: true,
+      outputFile: outFile,
+      env: { ...process.env, CODEX_BIN: fakeBin },
+    });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.outputFile, null);
+    assert.equal(fs.existsSync(outFile), true);
+    assert.equal(fs.readFileSync(outFile, 'utf8'), 'previous-result');
+
+    const succeeded = await codexRunner.run({
+      cwd: repoDir,
+      prompt: 'SUCCEED this run',
+      mode: 'discuss',
+      action: 'new',
+      skipModelCheck: true,
+      outputFile: outFile,
+      env: { ...process.env, CODEX_BIN: fakeBin },
+    });
+    assert.equal(succeeded.ok, true);
+    assert.equal(succeeded.outputFile, outFile);
+    assert.equal(succeeded.lastMessage, 'fresh-result');
+    assert.equal(fs.readFileSync(outFile, 'utf8'), 'fresh-result');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

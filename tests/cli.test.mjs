@@ -28,6 +28,10 @@ const outFile = outIdx !== -1 ? args[outIdx + 1] : null;
 const isResume = args[1] === 'resume';
 const modelIdx = args.indexOf('-m');
 const model = modelIdx !== -1 ? args[modelIdx + 1] : 'default';
+if (model === 'failing-model') {
+  console.error('simulated model failure');
+  process.exit(1);
+}
 const threadId = isResume ? args[args.length - 2] : 'thr-' + model + '-1';
 console.log(JSON.stringify({ type: 'thread.started', thread_id: threadId }));
 if (outFile) {
@@ -163,7 +167,32 @@ test('cml CLI: runners, doctor, state, and model-switch cache protection end-to-
     assert.equal(t3.threadId, 'thr-model-b-1');
     assert.match(t3.planReason, /model changed/i);
 
-    // 6. State reflects latest model & thread
+    // 6. Failed model switch does NOT pollute existing handoff state
+    const failedSwitch = await spawnCollect(
+      process.execPath,
+      [
+        CML_PATH,
+        'run',
+        '--cwd',
+        repoDir,
+        '--runner',
+        'codex',
+        '--mode',
+        'discuss',
+        '--model',
+        'failing-model',
+        '--batch',
+        'Batch Broken',
+        '--skip-model-check',
+        '--json',
+      ],
+      { env, stdinText: 'Try switching to a broken model' },
+    );
+    assert.notEqual(failedSwitch.exitCode, 0);
+    const failedPayload = JSON.parse(failedSwitch.stdout);
+    assert.equal(failedPayload.ok, false);
+
+    // 7. State still reflects latest successful model, thread, and batch
     const stRes = await spawnCollect(
       process.execPath,
       [CML_PATH, 'state', 'show', '--cwd', repoDir, '--json'],
@@ -174,8 +203,9 @@ test('cml CLI: runners, doctor, state, and model-switch cache protection end-to-
     assert.equal(st.exists, true);
     assert.equal(st.state.model, 'model-b');
     assert.equal(st.state.threadId, 'thr-model-b-1');
+    assert.equal(st.state.batch, 'Batch 1');
 
-    // 7. Planned runner (deepseek-harness / grok-build) fails with actionable message
+    // 8. Planned runner (deepseek-harness / grok-build) fails with actionable message
     const plannedRes = await spawnCollect(
       process.execPath,
       [
