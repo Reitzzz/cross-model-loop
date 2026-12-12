@@ -32,13 +32,13 @@ Implementation turn for <BATCH_ID> based on the aligned plan.
 
 Branch & Git rules:
 - Start from latest `<BASE_BRANCH>` (`<SHORT_SHA>`) on a new branch `<FEATURE_BRANCH>`.
-- Produce clean local commit(s) following repository commit conventions.
+- Split the work into clean **atomic local commits** ordered by dependency (separate unrelated bug fixes, feature layers, and closing contract/decision docs), verifying each commit's staged scope before committing.
 - Do NOT merge into `<BASE_BRANCH>`, do NOT push, do NOT close issues, and do NOT touch deployment/server configs or `.env`.
 
 Skills for this turn (use each by name; when one is not installed, produce the same behavior by hand):
 - `code-review-and-quality`: self-review the change on its five axes before committing.
 - `write-notes-like-deepseek`: run its write-or-not judgment; write a decision note only when it calls for one.
-- `github-push`: for the local commits, commit scope only.
+- `github-push`: read Sections 2, 4, and 5 before staging to plan and verify atomic local commits (commit scope only; never push or merge).
 - <OPTIONAL_SKILL>: <what to use it for> (delete this line when none).
 
 No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
@@ -51,7 +51,7 @@ Verification & self-review requirements:
 - Add fail-first regression tests before/alongside the fix and confirm they cover the real path.
 - Run the repo's required checks (tests, lint, typecheck, i18n/docs/secrets, build) and report exact pass/fail counts.
 - Perform a full self-review across correctness, edge cases, security/permissions, regressions, and docs before committing.
-- Summarize: commit SHA(s), changed files, exact verification commands/results, and any remaining manual/device-only checks.
+- Summarize: commit SHA(s) with each commit's purpose, changed files, exact verification commands/results, and any remaining manual/device-only checks.
 ```
 
 ---
@@ -64,7 +64,7 @@ Second-pass independent review findings for <BATCH_ID> (Rework Round <N>/<MAX>).
 Current branch: `<FEATURE_BRANCH>`@`<HEAD_SHA>`
 Keep changes scoped to this batch.
 
-Skills for this turn: self-review the fixes with `code-review-and-quality`, bring the batch's decision note up to date when `write-notes-like-deepseek` calls for it, and commit with `github-push` (commit scope only). <OPTIONAL_SKILL>: <what to use it for>. No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
+Skills for this turn: self-review the fixes with `code-review-and-quality`, bring the batch's decision note up to date when `write-notes-like-deepseek` calls for it, and make atomic local commits with `github-push` (read Sections 2 and 4; commit scope only, separating unrelated fixes rather than bundling them into one commit). <OPTIONAL_SKILL>: <what to use it for>. No user is present in this turn: when a skill wants to ask the user something, put the question in your reply.
 
 Blocking — fix every item, with regression tests where applicable:
 1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.

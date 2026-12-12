@@ -9,7 +9,7 @@ Behavior is mandatory on every batch, with the skill as the default implementati
 | Skill | Who | Step | Behavior it produces | Watch out for |
 | --- | --- | --- | --- | --- |
 | `code-review-and-quality` | Both sides | Runner: 2, 4. Primary agent: 3. | A five-axis review: correctness, readability, architecture, security, performance. | Only its Critical and unprefixed Required findings must be fixed, which matches the two-tier gate. It asks before deleting dead code. |
-| `github-push` | Both sides | Runner: 2, 4. Primary agent: 5. | Commits that follow the repository's conventions. | It also covers push and history rewriting, so scope the runner to commits. |
+| `github-push` | Both sides | Runner: 2, 4. Primary agent: 3, 5. | Atomic local commits split by independent purpose and dependency order (separating unrelated fixes and closing docs), each verified at its staged state and formatted under repo conventions. | Require reading Sections 2, 4, and 5 before staging—runners that skim only message formatting dump a whole batch into one commit. Scope the runner to local commits (no push or merge). |
 | `write-notes-like-deepseek` | Runner | 2, 4 | Its write-or-not judgment on every batch: a non-trivial change gets a decision note, a mechanical one does not. | It asks when the repository has no `docs/` directory. |
 
 ## 2. Optional skills

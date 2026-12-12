@@ -18,7 +18,7 @@ Three skills form the default toolchain. Their behavior is mandatory on every ba
 | Skill | Who | Where |
 | --- | --- | --- |
 | `code-review-and-quality` | Both sides | Runner self-review in Steps 2 and 4; primary agent's second review in Step 3 |
-| `github-push` | Both sides | Runner's local commits in Steps 2 and 4; primary agent's merge and push in Step 5 |
+| `github-push` | Both sides | Runner's atomic local commits in Steps 2 and 4; primary agent's sequence audit, merge, and push in Steps 3 and 5 |
 | `write-notes-like-deepseek` | Runner | Decision-note judgment in Steps 2 and 4 |
 
 - **Name them in every exec prompt.** A skill the prompt leaves unnamed is used only if the runner happens to trigger it on its own.
@@ -80,15 +80,15 @@ Non-negotiable runner boundaries (include in every exec prompt):
 - Create a fresh feature branch from latest target base (e.g. `main`).
 - Follow fail-first regression testing and the repo conventions for i18n, docs, and secret checks.
 - Self-review with `code-review-and-quality` and pass the `write-notes-like-deepseek` write-or-not judgment.
-- Produce clean **local commits only**, made with `github-push`. The external runner must never `git merge` into the main branch, `git push`, close issues, or touch production deployments.
+- Split work into **atomic local commits** via `github-push` (read its batch-splitting and commit sections, Sections 2, 4, and 5, before staging—separate independent fixes, feature layers, and closing docs, and verify each commit's staged scope). The external runner must never `git merge` into the main branch, `git push`, close issues, or touch production deployments.
 
-Completion criterion: runner exits 0, working tree is clean on the feature branch, and local commits cover the agreed scope.
+Completion criterion: runner exits 0, working tree is clean on the feature branch, and atomic local commits cleanly cover the agreed scope.
 
 ## 3. Independent Second-Pass Review & Verification
 
 Treat every claim in the external runner's report as **unverified** until you observe it yourself.
 
-1. Inspect the full diff (`git diff <BASE>..HEAD`) and read surrounding callers/tests—not just changed hunks. Run the five-axis review from `code-review-and-quality` on it.
+1. Inspect the full diff (`git diff <BASE>..HEAD`), commit sequence (`git log --stat <BASE>..HEAD`), and surrounding callers/tests—not just changed hunks. Run the five-axis review from `code-review-and-quality` on it, and check commit atomicity against `github-push` Section 5 (if the runner bundled unrelated fixes, layers, or closing docs into one monolithic commit, either include the split in an already-open rework round or rewrite the local branch via `github-push` Section 6 before Step 5).
 2. Independently run the repo's real test suites, linters, typechecks, doc/i18n/secret checks, and build (plus real-browser/DB checks when behavior touches UI or migrations).
 3. If an unrelated test flakes under parallel load, re-run it isolated (or against base commit) to prove whether it is pre-existing rather than hand-waving it away.
 4. Classify every concrete finding with file/line evidence into the two tiers that decide whether it blocks the merge:
