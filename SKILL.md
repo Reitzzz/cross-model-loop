@@ -105,24 +105,24 @@ Completion criterion: full diff audited, independent verification observed, and 
 
 ## 4. Bounded Rework Loop & Final Release Gate
 
-A rework round opens **only** when at least one **blocking** finding is open (default cap: `maxReworkRounds = 3`).
+A rework round opens **only** when at least one **merge blocker** is open (default cap: `maxReworkRounds = 3`).
 
 1. **Dispatch targeted rework**:
    - Verify `<EXEC_DIR>` is still on `<FEATURE_BRANCH>` at the last reviewed SHA (`H_prev`)—do **not** create a new branch.
    - Increment `--rework-round` and dispatch via `--mode exec --session auto` (inside `<EXEC_DIR>`) with two labelled groups:
-     - **Blocking**: fix every item with file/line evidence (or dispute with concrete code/runtime evidence).
+     - **Merge blockers**: fix every item with file/line evidence (or dispute with concrete code/runtime evidence).
      - **Non-blocking**: include only in-scope items with clear payoff; the runner fixes them if cheap and clearly correct, otherwise skips with a one-line reason.
 2. **Commit & incremental re-verification**:
    - Primary agent reviews the runner's rework edits, creates atomic fix commit(s) (`H_next`) on `<FEATURE_BRANCH>` via `github-push` (no temporary WIP commits; keep meaningful fix commits or rewrite history only under `github-push` authorization).
-   - Re-verify the increment (`H_prev..H_next`): reproduce and confirm each blocking fix plus affected callers and targeted regressions.
+   - Re-verify the increment (`H_prev..H_next`): reproduce and confirm each merge-blocker fix plus affected callers and targeted regressions.
    - **Expand verification scope** when rework touches public interfaces, shared modules, dependencies/lockfiles, build/config, DB schema, cross-module flows, or whenever impact boundaries are uncertain.
-   - Repeat up to `maxReworkRounds`; if a blocking finding remains open at the cap, pause and escalate both positions to the user.
+   - Repeat up to `maxReworkRounds`; if a merge blocker remains open at the cap, pause and escalate both positions to the user.
 3. **Final Release Gate (required before Step 5, regardless of merge authorization)**:
    - Review the cumulative diff (`BASE..HEAD`) and commit sequence (`git log --stat BASE..HEAD`).
    - Confirm that the **final `HEAD`** has real observed pass evidence for all mandatory project gates (and all change-triggered gates applicable to the cumulative diff). Previously observed primary-agent results on the exact same `HEAD` may be reused; never mark review passed with an unverified mandatory gate, and record any uncovered environment/CI boundaries explicitly.
    - For leftover non-blocking findings, carry into handoff `--notes` **only** items with clear follow-up value; drop noise.
 
-Completion criterion: zero open blocking findings (or user decision recorded at cap) and final release gate satisfied on final `HEAD`.
+Completion criterion: zero open merge blockers (or user decision recorded at cap) and final release gate satisfied on final `HEAD`.
 
 ## 5. Authorized Closeout & Handoff
 

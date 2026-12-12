@@ -107,7 +107,7 @@ Skills for this turn:
 - `code-review-and-quality`: self-review the fixes.
 - <CONDITIONAL/OPTIONAL_SKILL>: <only if triggered by these fixes>
 
-Blocking — address the confirmed items below (final adjudication only; omit upstream labels). Reuse existing regression coverage when it demonstrably fails on the same mechanism:
+Merge blockers — address the confirmed items below (final adjudication only; omit upstream labels). Reuse existing regression coverage when it demonstrably fails on the same mechanism:
 1. [Critical|Required] `<file>:<line>` — <Observed defect / evidence>. Expected fix: <Concrete requirement>.
 
 Non-blocking — included only because this rework round is already open; fix only when in-scope, cheap, and clearly correct, otherwise skip with a one-line reason:
@@ -116,7 +116,7 @@ Non-blocking — included only because this rework round is already open; fix on
 <Selected implementer overlay, if applicable>
 
 Verification & report requirements:
-- If you believe a blocking item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the primary agent to rule on.
+- If you believe a merge-blocker item is factually incorrect, cite exact code or runtime evidence and leave it unfixed for the primary agent to rule on.
 - Re-run tests and checks covering the fixed paths and affected callers (flag any sandbox-blocked checks for the primary agent).
 - Summarize: per-item resolution (fixed / disputed / skipped + reason), changed files, proposed atomic commit grouping for the primary agent, and exact verification commands/results.
 ```

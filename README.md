@@ -10,7 +10,7 @@ Primary Agent (Reviewer / Integrator)
    ├─ 2. Branch/worktree + implement ──► External Runner (exec / workspace-write by default)
    │     └─ Primary Agent verifies & creates atomic local commit (H1)
    ├─ 3. Independent review & verification (Primary Agent audits BASE..H1 & runs real checks)
-   ├─ 4. Bounded rework loop (blocking findings only, max 3 rounds; incremental commits H2..Hn)
+   ├─ 4. Bounded rework loop (merge blockers only, max 3 rounds; incremental commits H2..Hn)
    │     └─ Final Release Gate on final HEAD (mandatory regardless of merge authorization)
    └─ 5. Authorized closeout (merge / push / branch cleanup / issue closure) & handoff state
 ```
@@ -121,7 +121,7 @@ cross-model-loop/
 ├── references/
 │   ├── runners.md                       # Runner adapter contract & extension checklist
 │   ├── skills.md                        # Core, conditional, and task-driven skill triggers
-│   └── prompt-templates.md              # Self-contained discuss / exec / rework templates
+│   └── prompt-templates.md              # Self-contained discuss / exec / review / rework templates
 ├── scripts/
 │   ├── cml.mjs                          # Unified CLI entrypoint
 │   ├── lib/
