@@ -119,6 +119,52 @@ export function extractLastMessageFromEvents(events) {
   return '';
 }
 
+const RESERVED_SANDBOX_FLAGS = new Set([
+  '-s',
+  '--sandbox',
+  '-a',
+  '--ask-for-approval',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--full-auto',
+  '--approve-for-me',
+]);
+
+const RESERVED_SANDBOX_CONFIG_KEYS = new Set([
+  'sandbox_mode',
+  'approval_policy',
+]);
+
+function assertSafeExtraArgs(extraArgs) {
+  if (!Array.isArray(extraArgs) || extraArgs.length === 0) return;
+
+  for (let i = 0; i < extraArgs.length; i += 1) {
+    const raw = String(extraArgs[i]);
+    const eq = raw.indexOf('=');
+    const flag = eq === -1 ? raw : raw.slice(0, eq);
+
+    if (RESERVED_SANDBOX_FLAGS.has(flag)) {
+      throw new Error(
+        `Conflicting extraArg "${raw}": sandbox and approval flags are managed by cml. Use --sandbox <policy> instead.`,
+      );
+    }
+
+    if (flag === '-c' || flag === '--config') {
+      const value = eq === -1 ? extraArgs[i + 1] : raw.slice(eq + 1);
+      if (value !== undefined) {
+        const key = String(value).split('=')[0].trim().toLowerCase();
+        if (RESERVED_SANDBOX_CONFIG_KEYS.has(key)) {
+          throw new Error(
+            `Conflicting extraArg "${raw}${eq === -1 ? ` ${value}` : ''}": ${key} is managed by cml. Use --sandbox <policy> instead.`,
+          );
+        }
+      }
+      if (eq === -1) {
+        i += 1;
+      }
+    }
+  }
+}
+
 /**
  * Build argv for `codex exec` / `codex exec resume` / `codex exec fork`.
  *
@@ -148,10 +194,12 @@ export function buildCodexArgs({
     throw new Error(`Action "${action}" requires a threadId.`);
   }
 
+  assertSafeExtraArgs(extraArgs);
+
   const sandboxMode =
     mode === 'discuss'
       ? 'read-only'
-      : sandbox || 'danger-full-access';
+      : sandbox || 'workspace-write';
 
   const args = ['exec'];
   if (action === 'resume') args.push('resume');

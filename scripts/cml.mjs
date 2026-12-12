@@ -25,7 +25,7 @@ Usage:
 Run options:
   --runner <id>                 Runner adapter (default: codex)
   --mode <discuss|exec>         discuss = read-only; exec = writable (required)
-  --sandbox <policy>            Override exec sandbox (default: danger-full-access)
+  --sandbox <policy>            Override exec sandbox (default: workspace-write)
   --session <auto|new|resume|fork>
                                 Session policy (default: auto; auto opens a fresh
                                 thread when runner or model changes)

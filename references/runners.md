@@ -24,8 +24,8 @@ Run `node scripts/cml.mjs runners` to inspect the active registry.
 
 ### Hard-won CLI pitfalls handled automatically
 
-1. **Sticky `sandbox_mode` across resumed turns**:
-   A prior `discuss` turn passing `-c sandbox_mode=read-only` persists read-only policy into the thread. Every `cml.mjs run` invocation therefore emits explicit `-c sandbox_mode=... -c approval_policy=never` on **every** turn (`read-only` for `discuss`, `danger-full-access` or `--sandbox` for `exec`).
+1. **Explicit `sandbox_mode` and passthrough guard on every turn**:
+   A prior `discuss` turn passing `-c sandbox_mode=read-only` persists read-only policy into the thread. Every `cml.mjs run` invocation therefore emits explicit `-c sandbox_mode=... -c approval_policy=never` on **every** turn (`read-only` for `discuss`, `workspace-write` by default or an explicit `--sandbox` override for `exec`), and rejects conflicting sandbox/approval flags passed via `-- <extraArgs>`. Because Codex `workspace-write` keeps `.git` metadata read-only (including worktree `.git` pointers), the primary agent owns Git write operations by default; pass `--sandbox danger-full-access` only for an explicitly authorized high-privilege turn and never escalate automatically on command failure.
 2. **Active writer-lock conflict (`-32600`)**:
    If Codex Desktop has the thread open, `codex exec resume <id>` fails with `thread-store conflict: thread <id> already has an active writer (code -32600)`. Never delete `.lock` files. By default (`autoFork: true`), `codex.mjs` retries once with `codex exec fork <id>`, preserves full history under a new thread ID, and updates the repo handoff state automatically.
 3. **Shell quoting & backtick file creation**:

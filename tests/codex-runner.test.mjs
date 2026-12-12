@@ -68,9 +68,56 @@ test('buildCodexArgs: enforces explicit sandbox_mode on every turn and reads pro
   // resume subcommand must NOT emit -C (uses spawn cwd instead)
   assert.equal(execResumeArgs.includes('-C'), false);
   // Explicitly overrides any sticky read-only sandbox from previous discuss turn
-  assert.ok(execResumeArgs.includes('sandbox_mode=danger-full-access'));
+  assert.ok(execResumeArgs.includes('sandbox_mode=workspace-write'));
   assert.equal(execResumeArgs.at(-2), 'thr-123');
   assert.equal(execResumeArgs.at(-1), '-');
+
+  const execNewArgs = buildCodexArgs({
+    action: 'new',
+    mode: 'exec',
+    cwd: '/tmp/repo',
+  });
+  assert.ok(execNewArgs.includes('sandbox_mode=workspace-write'));
+
+  const execForkOverrideArgs = buildCodexArgs({
+    action: 'fork',
+    mode: 'exec',
+    sandbox: 'danger-full-access',
+    threadId: 'thr-123',
+    extraArgs: ['--add-dir', '/tmp/shared-cache'],
+  });
+  assert.deepEqual(execForkOverrideArgs.slice(0, 2), ['exec', 'fork']);
+  assert.ok(execForkOverrideArgs.includes('sandbox_mode=danger-full-access'));
+  assert.ok(execForkOverrideArgs.includes('--add-dir'));
+  assert.equal(execForkOverrideArgs.at(-2), 'thr-123');
+  assert.equal(execForkOverrideArgs.at(-1), '-');
+});
+
+test('buildCodexArgs: rejects conflicting sandbox or approval extraArgs', () => {
+  const conflictingCases = [
+    ['-s', 'danger-full-access'],
+    ['--sandbox=danger-full-access'],
+    ['-a', 'on-request'],
+    ['--ask-for-approval=never'],
+    ['--dangerously-bypass-approvals-and-sandbox'],
+    ['--full-auto'],
+    ['--approve-for-me'],
+    ['-c', 'sandbox_mode=danger-full-access'],
+    ['--config=approval_policy=on-request'],
+  ];
+
+  for (const extraArgs of conflictingCases) {
+    assert.throws(
+      () =>
+        buildCodexArgs({
+          action: 'new',
+          mode: 'exec',
+          extraArgs,
+        }),
+      /Conflicting extraArg/i,
+      `Expected conflict rejection for ${JSON.stringify(extraArgs)}`,
+    );
+  }
 });
 
 test('isWriteLockConflict & JSONL parsers handle real lock error and thread events', () => {
@@ -203,7 +250,7 @@ process.exit(2);
     assert.equal(res.forkedFrom, 'thr-locked');
     assert.equal(res.threadId, 'thr-forked-456');
     assert.match(res.lastMessage, /Inspect `T10` && echo \$\(whoami\) > 0 "quoted"/);
-    assert.match(res.lastMessage, /sandbox_mode=danger-full-access/);
+    assert.match(res.lastMessage, /sandbox_mode=workspace-write/);
     // Verify no stray files like "0" or "T10" were created in repoDir
     assert.deepEqual(fs.readdirSync(repoDir), []);
 
